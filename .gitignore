@@ -1,0 +1,100 @@
+# ── Gradle ────────────────────────────────────────────────────────────────────
+.gradle/
+build/
+**/build/
+gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+!gradle/wrapper/gradle-wrapper.properties
+
+# ── Android Studio / IntelliJ IDEA ────────────────────────────────────────────
+.idea/
+*.iml
+*.ipr
+*.iws
+local.properties
+
+# ── Kotlin ────────────────────────────────────────────────────────────────────
+*.class
+*.kotlin_module
+
+# ── APKs / AABs (build outputs) ───────────────────────────────────────────────
+*.apk
+*.aab
+*.ap_
+
+# ── Keystore & signing ─────────────────────────────────────────────────────────
+*.jks
+*.keystore
+signing.properties
+keystore.properties
+app/signing.properties
+app/release/
+app/build/
+
+# -- Keystore
+.keystore/
+
+# ── Generated / captured files ────────────────────────────────────────────────
+captures/
+*.hprof
+
+# ── macOS ──────────────────────────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# ── Version control ────────────────────────────────────────────────────────────
+*.orig
+
+# -- Me related -----------------------------------------------------------------
+troubleshooting/
+wiki-output/
+.wiki-repo/
+docs/content/available-features/template.md
+
+# -- QWEN RELATED ---------------------------------------------------------------
+.qwen/
+node_modules/
+package.json
+package-lock.json
+QWEN.md
+
+# -- NEXTRA RELATED ----------------------------------------------------------------------
+
+# === Documentation Nextra (/docs) ===
+
+# Dépendances Node de la doc
+docs/node_modules/
+
+# Cache et fichiers de build Next.js/Nextra
+docs/.next/
+docs/.nextra/
+docs/.swc/
+docs/out/                 # ← Build statique (si déployé via GitHub Actions)
+
+# Logs et fichiers temporaires
+docs/npm-debug.log*
+docs/yarn-debug.log*
+docs/yarn-error.log*
+docs/.npm/
+docs/.yarn/
+
+# Variables d'environnement locales (sensibles)
+docs/.env.local
+docs/.env*.local
+docs/.env.development.local
+docs/.env.production.local
+
+# IDE / OS (optionnel mais recommandé)
+docs/.vscode/
+docs/.idea/
+docs/*.log
+docs/Thumbs.db
+docs/.DS_Store
+
+# So I never make the same mistake
+## ... and if I do
+## it won't get track
+
+notes/
+tmp/
