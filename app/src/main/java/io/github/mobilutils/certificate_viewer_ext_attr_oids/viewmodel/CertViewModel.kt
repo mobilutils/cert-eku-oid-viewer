@@ -1,12 +1,16 @@
 package io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel
 
-import android.app.Activity
+import android.app.Application
 import android.security.KeyChain
 import android.security.KeyChainException
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.EnterpriseProfileManager
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.EnterpriseProfileState
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.InstalledCaCatalog
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.InstalledCaRepository
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ParsedCertificate
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.parser.CertParser
 import kotlinx.coroutines.Dispatchers
@@ -15,42 +19,65 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.security.cert.X509Certificate
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
- * Sealed class representing the current state of the certificate viewer.
+ * Primary screen state for certificate inspection.
  */
 sealed class CertViewState {
-    object Idle : CertViewState()
-    object Loading : CertViewState()
-    data class Error(val message: String, val isUserCancellation: Boolean = false) : CertViewState()
-    data class Success(val parsed: ParsedCertificate) : CertViewState()
+    data object Idle : CertViewState()
+    data object Loading : CertViewState()
+    data class Error(val message: String) : CertViewState()
+    data class Success(
+        val chain: List<ParsedCertificate>,
+        val selectedIndex: Int = 0,
+    ) : CertViewState() {
+        val selectedCert: ParsedCertificate
+            get() = chain[selectedIndex.coerceIn(chain.indices)]
+    }
 }
 
 /**
- * ViewModel that handles certificate selection via KeyChain and parsing.
+ * State for the Installed Trusted CAs bottom sheet (`AndroidCAStore`).
+ */
+sealed class CaSheetState {
+    data object Idle : CaSheetState()
+    data object Loading : CaSheetState()
+    data class Loaded(val catalog: InstalledCaCatalog) : CaSheetState()
+    data class Error(val message: String) : CaSheetState()
+}
+
+/**
+ * ViewModel for offline X.509 certificate inspection across KeyChain credentials and AndroidCAStore.
  *
- * Flow:
- * 1. User triggers selection -> shows native KeyChain picker via Activity
- * 2. User picks alias -> loads cert chain on Dispatchers.IO
- * 3. Parses cert with CertParser -> emits Success state
+ * Architecture notes:
+ * - Holds no Activity reference; the UI triggers `KeyChain.choosePrivateKeyAlias` and delivers
+ *   the selected alias via [onKeyChainAliasResult] without blocking the main thread.
+ * - Cancelling the KeyChain picker never strands the user on an error screen and preserves any
+ *   already-loaded certificate.
+ * - Supports direct alias fetching (for silently MDM-granted credentials via `grantKeyPairToApp`
+ *   or Managed App Configurations) and full multi-certificate chain navigation.
  */
 class CertViewModel(
-    private val application: android.app.Application
+    private val application: Application,
+    private val caRepository: InstalledCaRepository = InstalledCaRepository(),
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<CertViewState>(CertViewState.Idle)
     val state: StateFlow<CertViewState> = _state.asStateFlow()
 
-    private var currentCertChain: Array<X509Certificate>? = null
+    private val _profileState = MutableStateFlow(EnterpriseProfileManager.detectState(application))
+    val profileState: StateFlow<EnterpriseProfileState> = _profileState.asStateFlow()
 
-    /**
-     * Factory for creating CertViewModel instances with Application context.
-     */
-    class Factory(private val application: android.app.Application) : ViewModelProvider.Factory {
+    private val _caSheetVisible = MutableStateFlow(false)
+    val caSheetVisible: StateFlow<Boolean> = _caSheetVisible.asStateFlow()
+
+    private val _caSheetState = MutableStateFlow<CaSheetState>(CaSheetState.Idle)
+    val caSheetState: StateFlow<CaSheetState> = _caSheetState.asStateFlow()
+
+    private val _infoMessage = MutableStateFlow<String?>(null)
+    val infoMessage: StateFlow<String?> = _infoMessage.asStateFlow()
+
+    class Factory(private val application: Application) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return CertViewModel(application) as T
@@ -58,130 +85,159 @@ class CertViewModel(
     }
 
     /**
-     * Launch the native KeyChain certificate picker.
-     *
-     * Uses KeyChain.choosePrivateKeyAlias() which shows the system's native
-     * certificate selection UI. The result is delivered via callback.
+     * Refresh enterprise profile state, CrossProfileApps targets, and MDM Managed Configurations.
      */
-    fun selectCertificate(activity: Activity) {
-        viewModelScope.launch {
-            _state.value = CertViewState.Loading
-
-              // KeyChain.choosePrivateKeyAlias() MUST be called on the main (UI) thread
-              // because it displays a dialog. Load/parse happens on Dispatchers.IO.
-            val alias = try {
-                var result: String? = null
-                val latch = CountDownLatch(1)
-
-                KeyChain.choosePrivateKeyAlias(
-                    activity,
-                      { selectedAlias: String? ->
-                        result = selectedAlias
-                        latch.countDown()
-                      },
-                    null,                // keyTypes
-                    null,                // issuers
-                    null as String?,     // host
-                      -1,                  // port
-                    null                 // alias
-                  )
-
-                latch.await(30, TimeUnit.SECONDS)
-                result
-              } catch (e: KeyChainException) {
-                Log.e(TAG, "KeyChain exception during selection", e)
-                _state.value = CertViewState.Error(
-                    message = "KeyChain error: ${e.message}",
-                    isUserCancellation = false
-                  )
-                return@launch
-              } catch (e: Exception) {
-                Log.e(TAG, "Error during certificate selection", e)
-                _state.value = CertViewState.Error(
-                    message = "Selection failed: ${e.message}",
-                    isUserCancellation = false
-                  )
-                return@launch
-              }
-
-            if (alias == null) {
-                _state.value = CertViewState.Error(
-                    message = "No certificate selected",
-                    isUserCancellation = true
-                  )
-                return@launch
-              }
-
-            Log.d(TAG, "Selected alias: $alias")
-            loadAndParseCertificate(alias)
-          }
+    fun refreshProfileState() {
+        _profileState.value = EnterpriseProfileManager.detectState(application)
     }
 
     /**
-     * Load the certificate chain for the given alias and parse it.
+     * Callback invoked by the UI when `KeyChain.choosePrivateKeyAlias` finishes.
+     * May be called from a Binder thread; safely dispatches onto [viewModelScope].
      */
-    private fun loadAndParseCertificate(alias: String) {
+    fun onKeyChainAliasResult(alias: String?) {
         viewModelScope.launch {
+            if (alias.isNullOrBlank()) {
+                // Preserve any currently displayed certificate; avoid dead-end cancellation error screens.
+                if (_state.value !is CertViewState.Success) {
+                    _state.value = CertViewState.Idle
+                }
+                if (_profileState.value.disallowConfigCredentials) {
+                    _infoMessage.value =
+                        "No certificate selected. Note: MDM policy DISALLOW_CONFIG_CREDENTIALS is active in this profile."
+                }
+                return@launch
+            }
+
+            loadKeyChainCertificate(alias)
+        }
+    }
+
+    /**
+     * Directly fetch a KeyChain certificate chain by alias name (useful for silently MDM-granted
+     * certificates via `DevicePolicyManager.grantKeyPairToApp` or Managed Config shortcuts).
+     */
+    fun loadCertificateByAlias(alias: String) {
+        val trimmed = alias.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            loadKeyChainCertificate(trimmed)
+        }
+    }
+
+    private suspend fun loadKeyChainCertificate(alias: String) {
+        val previousSuccess = _state.value as? CertViewState.Success
+        _state.value = CertViewState.Loading
+
+        try {
+            val chain = withContext(Dispatchers.IO) {
+                KeyChain.getCertificateChain(application, alias)
+            }
+
+            if (chain.isNullOrEmpty()) {
+                _state.value = CertViewState.Error(
+                    message = "No accessible certificate chain was found for this alias in the active profile. " +
+                        "If it has not been granted to this app yet, use the system KeyChain picker."
+                )
+                return
+            }
+
+            val parsedChain = withContext(Dispatchers.IO) {
+                CertParser.parseCertificateChain(
+                    chain = chain.toList(),
+                    source = CertificateSource.KEYCHAIN,
+                    alias = alias,
+                )
+            }
+
+            _state.value = CertViewState.Success(chain = parsedChain, selectedIndex = 0)
+        } catch (e: KeyChainException) {
+            _state.value = CertViewState.Error(
+                message = "KeyChain access error: ${e.message ?: "Unable to read credential"}",
+            )
+        } catch (e: SecurityException) {
+            _state.value = CertViewState.Error(
+                message = "Access denied for this certificate alias in the current profile.",
+            )
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            _state.value = previousSuccess ?: CertViewState.Error(
+                message = "Certificate loading was interrupted.",
+            )
+        } catch (e: Exception) {
+            _state.value = CertViewState.Error(
+                message = "Failed to parse certificate: ${e.message ?: e.javaClass.simpleName}",
+            )
+        }
+    }
+
+    /**
+     * Switch the active certificate inside a multi-certificate chain (Leaf -> Intermediate -> Root).
+     */
+    fun selectChainIndex(index: Int) {
+        val current = _state.value as? CertViewState.Success ?: return
+        if (index in current.chain.indices && index != current.selectedIndex) {
+            _state.value = current.copy(selectedIndex = index)
+        }
+    }
+
+    /**
+     * Open the Installed Trusted CAs bottom sheet and load `AndroidCAStore` if needed.
+     */
+    fun openCaSheet() {
+        _caSheetVisible.value = true
+        if (_caSheetState.value is CaSheetState.Idle || _caSheetState.value is CaSheetState.Error) {
+            refreshInstalledCas()
+        }
+    }
+
+    fun closeCaSheet() {
+        _caSheetVisible.value = false
+    }
+
+    fun refreshInstalledCas() {
+        viewModelScope.launch {
+            _caSheetState.value = CaSheetState.Loading
             try {
-                val chain = withContext(Dispatchers.IO) {
-                    KeyChain.getCertificateChain(application, alias)
-                }
-
-                if (chain.isNullOrEmpty()) {
-                    _state.value = CertViewState.Error(
-                        message = "No certificate found for alias: $alias"
-                    )
-                    return@launch
-                }
-
-                // Store reference for cleanup in onCleared()
-                currentCertChain = chain
-
-                // Parse the certificate on IO thread
-                val parsed = withContext(Dispatchers.IO) {
-                    CertParser.parseCertificateChain(chain.toList())
-                }
-
-                _state.value = CertViewState.Success(parsed)
-
-            } catch (e: KeyChainException) {
-                Log.e(TAG, "KeyChain exception during cert load", e)
-                _state.value = CertViewState.Error(
-                    message = "Certificate load failed: ${e.message}",
-                    isUserCancellation = false
-                )
-            } catch (e: InterruptedException) {
-                Log.w(TAG, "Certificate loading was interrupted")
-                Thread.currentThread().interrupt()
-                _state.value = CertViewState.Error(
-                    message = "Certificate loading was interrupted"
-                )
+                val catalog = caRepository.loadCatalog()
+                _caSheetState.value = CaSheetState.Loaded(catalog)
             } catch (e: Exception) {
-                Log.e(TAG, "Error parsing certificate", e)
-                _state.value = CertViewState.Error(
-                    message = "Parsing failed: ${e.message}"
+                _caSheetState.value = CaSheetState.Error(
+                    message = e.message ?: e.javaClass.simpleName,
                 )
             }
         }
     }
 
     /**
-     * Reset state to idle (used after error to re-trigger selection).
+     * Inspect a selected Trusted CA certificate from `AndroidCAStore`.
      */
-    fun retry() {
+    fun selectTrustedCa(alias: String) {
+        _caSheetVisible.value = false
+        viewModelScope.launch {
+            _state.value = CertViewState.Loading
+            try {
+                val parsed = caRepository.loadFullCertificate(alias)
+                if (parsed == null) {
+                    _state.value = CertViewState.Error(
+                        message = "Selected CA certificate is no longer available in AndroidCAStore.",
+                    )
+                } else {
+                    _state.value = CertViewState.Success(chain = listOf(parsed), selectedIndex = 0)
+                }
+            } catch (e: Exception) {
+                _state.value = CertViewState.Error(
+                    message = "Failed to parse CA certificate: ${e.message ?: e.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    fun clearToHome() {
         _state.value = CertViewState.Idle
     }
 
-    /**
-     * Clean up heavy objects when the ViewModel is cleared.
-     */
-    override fun onCleared() {
-        super.onCleared()
-        // Release certificate chain reference to allow GC
-        currentCertChain = null
-    }
-
-    companion object {
-        private const val TAG = "CertViewModel"
+    fun dismissInfoMessage() {
+        _infoMessage.value = null
     }
 }

@@ -1,0 +1,55 @@
+package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OidRegistryTest {
+
+    @Test
+    fun correctedRfc5280AndPkixOidsHaveAccurateLabels() {
+        assertEquals("Domain Component (DC)", OidRegistry.getLabel("0.9.2342.19200300.100.1.25"))
+        assertEquals("Biometric Info", OidRegistry.getLabel("1.3.6.1.5.5.7.1.2"))
+        assertEquals("Authority Information Access (AIA)", OidRegistry.getLabel("1.3.6.1.5.5.7.1.1"))
+        assertEquals("OCSP", OidRegistry.getLabel("1.3.6.1.5.5.7.48.1"))
+        assertEquals("CA Issuers", OidRegistry.getLabel("1.3.6.1.5.5.7.48.2"))
+        assertEquals("CRL Distribution Points", OidRegistry.getLabel("2.5.29.31"))
+        assertEquals("Hold Instruction Code", OidRegistry.getLabel("2.5.29.23"))
+        assertEquals("DVCS (Data Validation & Certification Server)", OidRegistry.getLabel("1.3.6.1.5.5.7.3.10"))
+        assertEquals("Entrust Version Info", OidRegistry.getLabel("1.2.840.113533.7.65.0"))
+    }
+
+    @Test
+    fun networkAuthAndMdmOidsAreResolved() {
+        assertEquals("Any Extended Key Usage", OidRegistry.getLabel("2.5.29.37.0"))
+        assertEquals("EAP over PPP (Network Auth)", OidRegistry.getLabel("1.3.6.1.5.5.7.3.13"))
+        assertEquals("EAP over LAN / 802.1X (Network Auth)", OidRegistry.getLabel("1.3.6.1.5.5.7.3.14"))
+        assertEquals("IPsec IKE (VPN Intermediate)", OidRegistry.getLabel("1.3.6.1.5.5.7.3.17"))
+        assertEquals("MS User Principal Name (UPN)", OidRegistry.getLabel("1.3.6.1.4.1.311.20.2.3"))
+        assertEquals("NAI Realm (RFC 7585 EAP)", OidRegistry.getLabel("1.3.6.1.5.5.7.8.8"))
+        assertEquals("MS Certificate Template Information (v2)", OidRegistry.getLabel("1.3.6.1.4.1.311.21.7"))
+        assertEquals("MS NTDS CA Security Extension", OidRegistry.getLabel("1.3.6.1.4.1.311.25.2"))
+        assertEquals("Android Hardware Key Attestation", OidRegistry.getLabel("1.3.6.1.4.1.11129.2.1.17"))
+    }
+
+    @Test
+    fun privateEnterpriseOidsAreClassifiedByIanaPen() {
+        val unknownCompany = OidRegistry.resolve("1.3.6.1.4.1.99999.4.2")
+        assertTrue(unknownCompany.isPrivateEnterprise)
+        assertEquals("99999", unknownCompany.enterprisePen)
+        assertNull(unknownCompany.vendorName)
+        assertEquals("Private Enterprise OID (PEN #99999)", unknownCompany.label)
+
+        val unknownMsSubOid = OidRegistry.resolve("1.3.6.1.4.1.311.99.99")
+        assertTrue(unknownMsSubOid.isPrivateEnterprise)
+        assertEquals("311", unknownMsSubOid.enterprisePen)
+        assertEquals("Microsoft", unknownMsSubOid.vendorName)
+        assertEquals("Microsoft Enterprise OID (PEN #311)", unknownMsSubOid.label)
+
+        val standardOid = OidRegistry.resolve("2.5.29.15")
+        assertFalse(standardOid.isPrivateEnterprise)
+        assertNull(standardOid.enterprisePen)
+    }
+}
