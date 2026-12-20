@@ -91,6 +91,7 @@ docs/.idea/
 docs/*.log
 docs/Thumbs.db
 docs/.DS_Store
+.vscode/
 
 # So I never make the same mistake
 ## ... and if I do
