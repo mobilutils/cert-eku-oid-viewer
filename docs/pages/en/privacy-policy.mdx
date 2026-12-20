@@ -1,0 +1,173 @@
+---
+title: Privacy Policy
+description: Privacy Policy for Certificate EKU & OID Viewer — strictly offline Android app compliant with GDPR, CCPA/CPRA, COPPA, and Google Play Developer Program Policies.
+---
+
+# Privacy Policy
+
+**Effective Date:** December 20, 2026
+**Last Updated:** December 20, 2026
+
+This Privacy Policy explains how **mobilutils** ("we," "us," or "our") handles information in relation to the **Certificate EKU & OID Viewer** mobile application (`io.github.mobilutils.cert_eku_oid_viewer`, the "App" or "Application") for Android, distributed via Google Play.
+
+We take your privacy seriously. This App is designed as a **strictly offline, client-side-only X.509 certificate inspector**. It requests **no Android permissions** (including no `INTERNET` permission), stores **no persistent data** on your device, and operates **no backend servers, analytics, or third-party tracking services**.
+
+This Privacy Policy complies with:
+
+- The **General Data Protection Regulation (GDPR)** (Regulation (EU) 2016/679)
+- The **California Consumer Privacy Act (CCPA)** / California Privacy Rights Act (CPRA)
+- The **Children's Online Privacy Protection Act (COPPA)** (15 U.S.C. § 6501 et seq.)
+- **Google Play Developer Program Policies**, including the Data Safety section requirements
+- **Android Permission** disclosure requirements
+
+Please read this Privacy Policy carefully to understand our practices regarding your information. By installing and using the App, you agree to the practices described in this policy.
+
+---
+
+## Introduction
+
+**Certificate EKU & OID Viewer** is a read-only diagnostic utility developed by **mobilutils** for inspecting X.509 certificates already installed on an Android device, including:
+
+- **App & VPN Credentials (`KeyChain`)** — Inspect public certificate chains selected via the system picker or pre-granted by an EMM/MDM
+- **Installed Trusted CAs (`AndroidCAStore`)** — Browse and search User/MDM and System CA certificates inside the active profile
+- **Extended Key Usage (EKU), Extensions & Private Enterprise OIDs** — Decode RFC 5280 extensions, ASN.1 structures, and IANA Private Enterprise Number (`1.3.6.1.4.1.<PEN>.*`) attributes locally using Bouncy Castle
+- **Android Enterprise Profile Awareness** — Detect Personal, Work Profile (BYOD/COPE), or Fully Managed status and apply optional MDM Managed App Configurations
+
+All processing takes place **exclusively in memory on your device**.
+
+---
+
+## Information We Access and Process
+
+### On-Device Data Processed in Memory Only
+
+When you actively use the App, it reads and decodes the following data **strictly in memory** for local on-screen display:
+
+| Data Type | Description | Where Used |
+|---|---|---|
+| **Public X.509 Certificates (`KeyChain`)** | Public certificate chain (Subject, Issuer, SANs, EKU, extensions, fingerprints, PEM/DER hex) for an alias you choose via the system picker or pre-granted by your EMM/MDM. **Private keys are never accessed, read, or exported.** | Certificate inspection screen |
+| **Installed Trusted CA Certificates (`AndroidCAStore`)** | Public User/MDM and System CA certificates installed in the active Android user or work profile. | Trusted CAs bottom sheet and detail screen |
+| **Enterprise Profile & MDM Metadata** | Local profile mode (Personal / Work Profile / Fully Managed), sibling profile availability (`CrossProfileApps`), `DISALLOW_CONFIG_CREDENTIALS` restriction flag, and optional Managed App Configuration values (`preconfigured_aliases`, `default_host`, `default_port`) pushed via `RestrictionsManager`. | Profile badges, profile switcher, and optional alias/hint shortcuts |
+
+> **Important:** None of the data above is transmitted off your device, logged to disk, or sent to mobilutils or any third party.
+
+### Android Permissions
+
+**Certificate EKU & OID Viewer requests zero manifest or runtime Android permissions.**
+
+Specifically, the App does **not** request:
+
+- `android.permission.INTERNET` — The Android OS enforces complete network isolation; the App cannot make network requests.
+- `android.permission.ACCESS_NETWORK_STATE` or `ACCESS_WIFI_STATE`
+- `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` or media/file permissions
+- Location (`ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION`), camera, microphone, contacts, or phone state permissions
+
+### Clipboard Usage (User-Initiated Only)
+
+When you explicitly tap a **Copy** action (field value, OID, fingerprint, PEM, or DER hex), the App copies that selected text to the Android system clipboard at your request. The App does not read from your clipboard.
+
+### Local Data Storage & Backups
+
+The App stores **no persistent user data, no query history, no databases, and no analytics logs** on your device:
+
+- **In-memory only:** Decoded certificate details exist only in volatile memory while the App is open and are discarded when you return home or close the App.
+- **Backups disabled:** `android:allowBackup="false"` is set in the manifest, and both `backup_rules.xml` and `data_extraction_rules.xml` explicitly exclude all domains (`root`, `file`, `database`, `sharedpref`, `external`) from full backups, cloud backups, and device-to-device transfers.
+
+---
+
+## How We Use Information
+
+Information read by the App is used **solely** to:
+
+- Decode and display X.509 certificate chains, EKU attributes, extensions, and OIDs directly inside the App UI
+- Let you browse and filter installed Trusted CAs in the active profile
+- Adapt the UI for Android Enterprise containers (e.g., showing Work Profile badges, profile-switching shortcuts, and MDM-configured alias hints)
+- Copy a specific field or encoded representation to the clipboard when you explicitly tap Copy
+
+---
+
+## Third-Party Sharing & SDKs
+
+**We do not sell, trade, rent, share, or disclose any personal information or certificate data to any third parties.**
+
+> **This App integrates no third-party advertising, analytics, telemetry, or crash-reporting SDKs.**
+>
+> The App contains no Firebase Analytics/Crashlytics, AdMob, or tracking libraries. The only third-party parsing library bundled is **Bouncy Castle** (`bcprov-jdk18on`), an offline cryptographic ASN.1/X.509 library used exclusively for local decoding.
+
+---
+
+## Data Retention and Security
+
+- **Zero Retention:** Because the App neither persists inspected certificates to storage nor operates any remote servers, no inspected data is retained by the App after you close it.
+- **OS-Enforced Network Isolation:** Without the `INTERNET` permission, Android prevents the App from opening any outbound network connection.
+- **Android Sandbox & Backup Exclusion:** The App runs inside Android's standard application sandbox with backups and device transfers explicitly disabled.
+- **No Private Key Access:** The App only invokes `KeyChain.getCertificateChain()` to read public X.509 certificates. It never calls `KeyChain.getPrivateKey()`.
+- **Clipboard Notice:** If you copy certificate contents to the system clipboard, those contents remain in your device's clipboard until overwritten or cleared by you or the operating system.
+
+> **Please note:** While the App is designed to minimize exposure by staying completely offline and stateless, we cannot guarantee the security of data on a rooted, compromised, or physically accessed device.
+
+---
+
+## Children's Privacy
+
+The App is **not directed at children under the age of 13** and does not knowingly collect, store, or solicit personal information from children under 13 (or the applicable minimum age in your jurisdiction). We comply with:
+
+- The **Children's Online Privacy Protection Act (COPPA)** (15 U.S.C. § 6501 et seq.)
+- **Google Play Developer Program Policies on Families**
+- The **General Data Protection Regulation (GDPR)** Article 8
+
+If you are a parent or guardian and have any privacy concerns regarding the App, please contact us via [GitHub Issues](https://github.com/mobilutils/cert-eku-oid-viewer/issues).
+
+---
+
+## Your Rights
+
+Under applicable data protection laws — including **GDPR** (European Economic Area) and **CCPA / CPRA** (California) — you may have rights such as access, erasure, restriction, portability, objection, opt-out of sale, and non-discrimination.
+
+Because **Certificate EKU & OID Viewer does not collect, store, transmit, or sell any personal data** — either locally or on remote servers — we hold no personal information about you to access, export, or delete.
+
+- **To clear in-memory state:** Close or force-stop the App.
+- **To revoke KeyChain alias grants or remove certificates:** Manage credentials in Android System Settings (`Settings → Security & privacy → More security settings → Encryption & credentials`) or through your organization's EMM/MDM.
+- **To remove the App entirely:** Uninstall the App from your device.
+
+**Do Not Sell My Info (CCPA):** We do not sell any personal information. No opt-out action is required.
+
+---
+
+## Changes to This Privacy Policy
+
+We may update this Privacy Policy from time to time to reflect changes in the App, legal requirements, or Google Play policies. When we make changes:
+
+- We will update the **"Last Updated"** date at the top of this page.
+- Changes take effect when posted on this page.
+- Your continued use of the App after changes are posted constitutes acceptance of the updated policy.
+
+---
+
+## Google Play Data Safety Section
+
+In compliance with **Google Play's Data Safety form** requirements, we disclose the following:
+
+| Category | Disclosure |
+|---|---|
+| **Data Shared with Third Parties** | **No data shared** — This App does not share any data with third parties. |
+| **Data Collected** | **No data collected** — No data leaves the device. The App has zero network permissions (`INTERNET` is not requested). |
+| **On-Device Processing** | Public X.509 certificates and enterprise profile metadata are read strictly in memory when you use the App and are never written to disk. |
+| **Security Practices** | Zero Android permissions requested; no backend servers; `android:allowBackup="false"`; cloud backup and device transfer excluded; no third-party tracking/analytics SDKs. |
+| **Data Retention & Deletion** | No user data is retained or stored by the App. Closing the App clears all in-memory state. |
+| **Data Encrypted in Transit** | Not applicable — No data is transmitted over any network. |
+
+---
+
+## Contact Us
+
+If you have any questions, concerns, or requests regarding this Privacy Policy or our data practices, please reach out via GitHub:
+
+- **GitHub Repository:** [github.com/mobilutils/cert-eku-oid-viewer](https://github.com/mobilutils/cert-eku-oid-viewer)
+- **GitHub Issues:** [github.com/mobilutils/cert-eku-oid-viewer/issues](https://github.com/mobilutils/cert-eku-oid-viewer/issues)
+
+We aim to respond to privacy-related inquiries within a reasonable timeframe (typically within 30 days).
+
+---
+
+**mobilutils** — December 20, 2026

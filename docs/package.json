@@ -1,0 +1,18 @@
+{
+    "scripts": {
+        "gen": "node scripts/gen-docs-data.mjs",
+        "check": "node scripts/gen-docs-data.mjs --check",
+        "predev": "node scripts/gen-docs-data.mjs",
+        "dev": "next dev",
+        "prebuild": "node scripts/gen-docs-data.mjs",
+        "build": "next build",
+        "start": "next start"
+    },
+    "dependencies": {
+        "next": "^14.2.35",
+        "nextra": "^2.13.4",
+        "nextra-theme-docs": "^2.13.4",
+        "react": "^18.3.1",
+        "react-dom": "^18.3.1"
+    }
+}
