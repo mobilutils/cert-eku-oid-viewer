@@ -1,0 +1,434 @@
+package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
+
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ChainRole
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
+import org.bouncycastle.asn1.ASN1EncodableVector
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DERBitString
+import org.bouncycastle.asn1.DERIA5String
+import org.bouncycastle.asn1.DERNull
+import org.bouncycastle.asn1.DEROctetString
+import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERTaggedObject
+import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.X500NameBuilder
+import org.bouncycastle.asn1.x500.style.BCStyle
+import org.bouncycastle.asn1.x509.AccessDescription
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess
+import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CRLDistPoint
+import org.bouncycastle.asn1.x509.CertificatePolicies
+import org.bouncycastle.asn1.x509.DistributionPoint
+import org.bouncycastle.asn1.x509.DistributionPointName
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.ExtensionsGenerator
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.KeyPurposeId
+import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.PolicyInformation
+import org.bouncycastle.asn1.x509.PolicyQualifierId
+import org.bouncycastle.asn1.x509.PolicyQualifierInfo
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.asn1.x509.Time
+import org.bouncycastle.asn1.x509.V3TBSCertificateGenerator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.math.BigInteger
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.spec.ECGenParameterSpec
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.Date
+
+class CertParserTest {
+
+    private val now = Instant.parse("2026-06-15T12:00:00Z")
+
+    @Test
+    fun parsesEnterpriseExtensionsSanOtherNamesAndPrivateCompanyOids() {
+        val kp = generateEcKeyPair()
+        val privateDnOid = ASN1ObjectIdentifier("1.3.6.1.4.1.99999.9.1")
+        val privateExtOid = ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1.2")
+
+        val subject = X500NameBuilder(BCStyle.INSTANCE)
+            .addRDN(BCStyle.CN, "alice@corp.example")
+            .addRDN(BCStyle.O, "Acme Corp")
+            .addRDN(privateDnOid, "CORP-DEVICE-42")
+            .build()
+
+        val extGen = ExtensionsGenerator()
+        // Key Usage
+        extGen.addExtension(
+            Extension.keyUsage,
+            true,
+            KeyUsage(KeyUsage.digitalSignature or KeyUsage.keyEncipherment),
+        )
+        // Extended Key Usage including 2.5.29.37.0 (Any EKU) & 802.1X EAP over LAN
+        extGen.addExtension(
+            Extension.extendedKeyUsage,
+            false,
+            ExtendedKeyUsage(
+                arrayOf(
+                    KeyPurposeId.anyExtendedKeyUsage,
+                    KeyPurposeId.id_kp_clientAuth,
+                    KeyPurposeId.getInstance(ASN1ObjectIdentifier("1.3.6.1.5.5.7.3.14")),
+                )
+            ),
+        )
+        // SAN: DNS + IPv4 + MS UPN otherName + NAI Realm otherName
+        val upnOtherName = GeneralName(
+            GeneralName.otherName,
+            DERSequence(
+                arrayOf(
+                    ASN1ObjectIdentifier("1.3.6.1.4.1.311.20.2.3"),
+                    DERTaggedObject(true, 0, DERUTF8String("alice@corp.local")),
+                )
+            ),
+        )
+        val naiRealmOtherName = GeneralName(
+            GeneralName.otherName,
+            DERSequence(
+                arrayOf(
+                    ASN1ObjectIdentifier("1.3.6.1.5.5.7.8.8"),
+                    DERTaggedObject(true, 0, DERUTF8String("wifi.corp.local")),
+                )
+            ),
+        )
+        extGen.addExtension(
+            Extension.subjectAlternativeName,
+            false,
+            GeneralNames(
+                arrayOf(
+                    GeneralName(GeneralName.dNSName, "device.corp.example"),
+                    GeneralName(GeneralName.iPAddress, "10.20.30.40"),
+                    upnOtherName,
+                    naiRealmOtherName,
+                )
+            ),
+        )
+        // AIA (OCSP + CA Issuers)
+        extGen.addExtension(
+            Extension.authorityInfoAccess,
+            false,
+            AuthorityInformationAccess(
+                arrayOf(
+                    AccessDescription(
+                        AccessDescription.id_ad_ocsp,
+                        GeneralName(GeneralName.uniformResourceIdentifier, "http://ocsp.corp.example"),
+                    ),
+                    AccessDescription(
+                        AccessDescription.id_ad_caIssuers,
+                        GeneralName(GeneralName.uniformResourceIdentifier, "http://pki.corp.example/ca.cer"),
+                    ),
+                )
+            ),
+        )
+        // CRL Distribution Points
+        extGen.addExtension(
+            Extension.cRLDistributionPoints,
+            false,
+            CRLDistPoint(
+                arrayOf(
+                    DistributionPoint(
+                        DistributionPointName(
+                            GeneralNames(GeneralName(GeneralName.uniformResourceIdentifier, "http://crl.corp.example/root.crl"))
+                        ),
+                        null,
+                        null,
+                    )
+                )
+            ),
+        )
+        // Certificate Policies with CPS URI
+        val policySeq = DERSequence(
+            PolicyQualifierInfo(
+                PolicyQualifierId.id_qt_cps,
+                DERIA5String("https://pki.corp.example/cps"),
+            )
+        )
+        extGen.addExtension(
+            Extension.certificatePolicies,
+            false,
+            CertificatePolicies(PolicyInformation(ASN1ObjectIdentifier("2.23.140.1.2.2"), policySeq)),
+        )
+        // MS Certificate Template v2 (1.3.6.1.4.1.311.21.7)
+        extGen.addExtension(
+            ASN1ObjectIdentifier("1.3.6.1.4.1.311.21.7"),
+            false,
+            DERSequence(
+                arrayOf(
+                    ASN1ObjectIdentifier("1.3.6.1.4.1.311.21.8.123.456"),
+                    ASN1Integer(100),
+                    ASN1Integer(2),
+                )
+            ),
+        )
+        // Private company extension with nested OCTET STRING containing UTF-8 string
+        extGen.addExtension(
+            privateExtOid,
+            false,
+            DEROctetString("tenant=eu-west-1".toByteArray(Charsets.UTF_8)),
+        )
+
+        val cert = buildSignedCert(
+            subject = subject,
+            issuer = subject,
+            subjectKey = kp,
+            issuerKey = kp,
+            serial = BigInteger.valueOf(0x1A2B3CL),
+            notBefore = now.minus(10, ChronoUnit.DAYS),
+            notAfter = now.plus(200, ChronoUnit.DAYS),
+            extensions = extGen.generate(),
+        )
+
+        val parsed = CertParser.parseCertificate(
+            cert = cert,
+            source = CertificateSource.KEYCHAIN,
+            alias = "corp-mdm-cert",
+            now = now,
+        )
+
+        assertEquals("alice@corp.example", parsed.primaryName)
+        assertEquals("1A:2B:3C", parsed.serialNumberHex)
+        assertEquals("1715004", parsed.serialNumberDecimal)
+        assertEquals(ValidityStatus.VALID, parsed.validityStatus)
+        assertTrue(parsed.isSelfSigned)
+        assertEquals("EC", parsed.publicKeyAlgorithm)
+        assertEquals(256, parsed.publicKeySize)
+        assertEquals("secp256r1 (P-256)", parsed.publicKeyCurveOrDetail)
+
+        // Verify Key Usage has NO trailing comma
+        val ku = parsed.standardExtensions.first { it.oid == "2.5.29.15" }
+        assertFalse(ku.value.endsWith(", "))
+        assertEquals("Digital Signature, Key Encipherment", ku.value)
+
+        // Verify EKU includes Any Extended Key Usage and 802.1X EAP over LAN
+        val eku = parsed.standardExtensions.first { it.oid == "2.5.29.37" }
+        assertTrue(eku.value.contains("Any Extended Key Usage (2.5.29.37.0)"))
+        assertTrue(eku.value.contains("EAP over LAN / 802.1X (Network Auth)"))
+
+        // Verify SAN otherNames & IP are decoded instead of dropped
+        assertEquals(4, parsed.subjectAlternativeNames.size)
+        assertTrue(parsed.subjectAlternativeNames.any { it.typeLabel == "DNS" && it.value == "device.corp.example" })
+        assertTrue(parsed.subjectAlternativeNames.any { it.typeLabel == "IP" && it.value == "10.20.30.40" })
+        assertTrue(
+            parsed.subjectAlternativeNames.any {
+                it.oid == "1.3.6.1.4.1.311.20.2.3" && it.value == "alice@corp.local"
+            }
+        )
+        assertTrue(
+            parsed.subjectAlternativeNames.any {
+                it.oid == "1.3.6.1.5.5.7.8.8" && it.value == "wifi.corp.local"
+            }
+        )
+
+        // Verify AIA, CRL DP, Policies, and MS Template v2 decoders
+        val aia = parsed.standardExtensions.first { it.oid == "1.3.6.1.5.5.7.1.1" }
+        assertTrue(aia.value.contains("OCSP: http://ocsp.corp.example"))
+        assertTrue(aia.value.contains("CA Issuers: http://pki.corp.example/ca.cer"))
+
+        val cdp = parsed.standardExtensions.first { it.oid == "2.5.29.31" }
+        assertTrue(cdp.value.contains("http://crl.corp.example/root.crl"))
+
+        val pol = parsed.standardExtensions.first { it.oid == "2.5.29.32" }
+        assertTrue(pol.value.contains("Organization Validated (OV)"))
+        assertTrue(pol.value.contains("https://pki.corp.example/cps"))
+
+        val msTpl = parsed.standardExtensions.first { it.oid == "1.3.6.1.4.1.311.21.7" }
+        assertTrue(msTpl.value.contains("1.3.6.1.4.1.311.21.8.123.456"))
+        assertTrue(msTpl.value.contains("Major Version: 100"))
+
+        // Verify Private Enterprise OID detection in BOTH Subject DN and Extensions
+        val privateDn = parsed.subjectAttributes.firstOrNull { it.oid == "1.3.6.1.4.1.99999.9.1" }
+        assertNotNull(privateDn)
+        assertTrue(privateDn!!.isPrivateEnterprise)
+        assertEquals("99999", privateDn.enterprisePen)
+        assertEquals("CORP-DEVICE-42", privateDn.value)
+
+        val privateExt = parsed.allExtensions.first { it.oid == "1.3.6.1.4.1.99999.1.2" }
+        assertTrue(privateExt.isPrivateEnterprise)
+        assertEquals("99999", privateExt.enterprisePen)
+        assertTrue(privateExt.decodedValue.contains("tenant=eu-west-1"))
+        assertTrue(parsed.privateOidCount >= 2)
+    }
+
+    @Test
+    fun parsesFullMultiCertificateChainAndVerifiesSkiAkiLinkage() {
+        val rootKp = generateEcKeyPair()
+        val interKp = generateEcKeyPair()
+        val leafKp = generateEcKeyPair()
+
+        val rootDn = X500Name("CN=Corp Root CA,O=Acme")
+        val interDn = X500Name("CN=Corp Intermediate CA,O=Acme")
+        val leafDn = X500Name("CN=vpn-client.corp.example,O=Acme")
+
+        val rootSki = sha1(rootKp.public.encoded)
+        val interSki = sha1(interKp.public.encoded)
+        val leafSki = sha1(leafKp.public.encoded)
+
+        val rootCert = buildSignedCert(
+            subject = rootDn,
+            issuer = rootDn,
+            subjectKey = rootKp,
+            issuerKey = rootKp,
+            serial = BigInteger.ONE,
+            notBefore = now.minus(365, ChronoUnit.DAYS),
+            notAfter = now.plus(3650, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+                addExtension(Extension.subjectKeyIdentifier, false, SubjectKeyIdentifier(rootSki))
+            }.generate(),
+        )
+
+        val interCert = buildSignedCert(
+            subject = interDn,
+            issuer = rootDn,
+            subjectKey = interKp,
+            issuerKey = rootKp,
+            serial = BigInteger.TWO,
+            notBefore = now.minus(180, ChronoUnit.DAYS),
+            notAfter = now.plus(1800, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(0))
+                addExtension(Extension.subjectKeyIdentifier, false, SubjectKeyIdentifier(interSki))
+                addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(rootSki))
+            }.generate(),
+        )
+
+        val leafCert = buildSignedCert(
+            subject = leafDn,
+            issuer = interDn,
+            subjectKey = leafKp,
+            issuerKey = interKp,
+            serial = BigInteger.TEN,
+            notBefore = now.minus(5, ChronoUnit.DAYS),
+            notAfter = now.plus(360, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, false, BasicConstraints(false))
+                addExtension(Extension.subjectKeyIdentifier, false, SubjectKeyIdentifier(leafSki))
+                addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(interSki))
+            }.generate(),
+        )
+
+        val parsedChain = CertParser.parseCertificateChain(
+            chain = listOf(leafCert, interCert, rootCert),
+            now = now,
+        )
+
+        assertEquals(3, parsedChain.size)
+        assertEquals(ChainRole.LEAF, parsedChain[0].chainRole)
+        assertEquals(ChainRole.INTERMEDIATE_CA, parsedChain[1].chainRole)
+        assertEquals(ChainRole.ROOT_CA, parsedChain[2].chainRole)
+        assertFalse(parsedChain[0].isSelfSigned)
+        assertFalse(parsedChain[1].isSelfSigned)
+        assertTrue(parsedChain[2].isSelfSigned)
+
+        assertEquals(true, CertParser.isChainLinkMatched(parsedChain[0], parsedChain[1]))
+        assertEquals(true, CertParser.isChainLinkMatched(parsedChain[1], parsedChain[2]))
+    }
+
+    @Test
+    fun evaluatesValidityEdgeCasesAccurately() {
+        // Expired just 2 hours ago -> MUST be EXPIRED (not "Expires today" / 0)
+        val (expiredStatus, expiredDays, _) = CertParser.evaluateValidity(
+            notBefore = now.minus(30, ChronoUnit.DAYS),
+            notAfter = now.minus(2, ChronoUnit.HOURS),
+            now = now,
+        )
+        assertEquals(ValidityStatus.EXPIRED, expiredStatus)
+        assertTrue(expiredDays < 0)
+
+        // Not yet valid (starts in 5 days)
+        val (futureStatus, _, daysUntilValid) = CertParser.evaluateValidity(
+            notBefore = now.plus(5, ChronoUnit.DAYS),
+            notAfter = now.plus(365, ChronoUnit.DAYS),
+            now = now,
+        )
+        assertEquals(ValidityStatus.NOT_YET_VALID, futureStatus)
+        assertEquals(5L, daysUntilValid)
+
+        // Expiring soon (10 days left)
+        val (soonStatus, soonDays, _) = CertParser.evaluateValidity(
+            notBefore = now.minus(10, ChronoUnit.DAYS),
+            notAfter = now.plus(10, ChronoUnit.DAYS),
+            now = now,
+        )
+        assertEquals(ValidityStatus.EXPIRING_SOON, soonStatus)
+        assertEquals(10L, soonDays)
+    }
+
+    @Test
+    fun asn1ToStringGuardsAgainstDeepNestingStackOverflow() {
+        var nested: org.bouncycastle.asn1.ASN1Encodable = DERUTF8String("leaf")
+        repeat(25) {
+            nested = DERSequence(nested)
+        }
+        val rendered = CertParser.asn1ToString(nested, indent = 0, depth = 0)
+        assertTrue(rendered.contains("max ASN.1 depth"))
+    }
+
+    // ── Pure bcprov + JDK X.509 v3 Test Certificate Builder ───────────
+
+    private fun generateEcKeyPair(): KeyPair {
+        val gen = KeyPairGenerator.getInstance("EC")
+        gen.initialize(ECGenParameterSpec("secp256r1"))
+        return gen.generateKeyPair()
+    }
+
+    private fun buildSignedCert(
+        subject: X500Name,
+        issuer: X500Name,
+        subjectKey: KeyPair,
+        issuerKey: KeyPair,
+        serial: BigInteger,
+        notBefore: Instant,
+        notAfter: Instant,
+        extensions: org.bouncycastle.asn1.x509.Extensions,
+    ): X509Certificate {
+        val sigAlgId = AlgorithmIdentifier(ASN1ObjectIdentifier("1.2.840.10045.4.3.2")) // ecdsa-with-SHA256
+        val tbsGen = V3TBSCertificateGenerator()
+        tbsGen.setSerialNumber(ASN1Integer(serial))
+        tbsGen.setSignature(sigAlgId)
+        tbsGen.setIssuer(issuer)
+        tbsGen.setStartDate(Time(Date.from(notBefore)))
+        tbsGen.setEndDate(Time(Date.from(notAfter)))
+        tbsGen.setSubject(subject)
+        tbsGen.setSubjectPublicKeyInfo(SubjectPublicKeyInfo.getInstance(subjectKey.public.encoded))
+        tbsGen.setExtensions(extensions)
+
+        val tbs = tbsGen.generateTBSCertificate()
+        val signer = Signature.getInstance("SHA256withECDSA")
+        signer.initSign(issuerKey.private)
+        signer.update(tbs.encoded)
+        val sigBytes = signer.sign()
+
+        val certVec = ASN1EncodableVector().apply {
+            add(tbs)
+            add(sigAlgId)
+            add(DERBitString(sigBytes))
+        }
+        val derCert = DERSequence(certVec).encoded
+        val factory = CertificateFactory.getInstance("X.509")
+        return factory.generateCertificate(ByteArrayInputStream(derCert)) as X509Certificate
+    }
+
+    private fun sha1(bytes: ByteArray): ByteArray =
+        MessageDigest.getInstance("SHA-1").digest(bytes)
+}

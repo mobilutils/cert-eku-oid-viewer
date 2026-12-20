@@ -5,116 +5,66 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <defs>
-        <linearGradient
-            android:id="@+id/sealGrad"
-            android:startX="0"
-            android:startY="0"
-            android:endX="108"
-            android:endY="108"
-            android:type="linear">
-            <item
-                android:offset="0.0"
-                android:color="#FFD54F" />
-            <item
-                android:offset="1.0"
-                android:color="#FFB300" />
-        </linearGradient>
-        <linearGradient
-            android:id="@+id/ribbonGrad"
-            android:startX="0"
-            android:startY="0"
-            android:endX="0"
-            android:endY="108"
-            android:type="linear">
-            <item
-                android:offset="0.0"
-                android:color="#FFCA28" />
-            <item
-                android:offset="1.0"
-                android:color="#FF8F00" />
-        </linearGradient>
-    </defs>
+    <!-- Scaled safely within the 66dp adaptive icon safe zone (21..87) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.88"
+        android:scaleY="0.88">
 
-    <!-- Certificate body -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="1.5"
-        android:fillAlpha="0"
-        android:pathData="M 24 18 L 84 18 Q 88 18 88 22 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 22 Q 20 18 24 18 Z" />
-    <path
-        android:fillColor="#FFD54F"
-        android:pathData="M 24 18 L 84 18 Q 88 18 88 22 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 22 Q 20 18 24 18 Z" />
-    <path
-        android:fillColor="#FFB300"
-        android:pathData="M 24 18 L 84 18 Q 88 18 88 22 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 22 Q 20 18 24 18 Z"
-        android:fillAlpha="0.3" />
+        <!-- Ribbon tails at bottom -->
+        <path
+            android:fillColor="#FFCA28"
+            android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#E65100"
+            android:strokeWidth="1.2"
+            android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
 
-    <!-- Certificate inner border -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="0.8"
-        android:strokeAlpha="0.6"
-        android:pathData="M 29 23 L 79 23 Q 81 23 81 25 L 81 65 Q 81 67 79 67 L 29 67 Q 27 67 27 65 L 27 25 Q 27 23 29 23 Z" />
+        <!-- Certificate body fill + border stroke on top -->
+        <path
+            android:fillColor="#FFD54F"
+            android:pathData="M 24 22 L 84 22 Q 88 22 88 26 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 26 Q 20 22 24 22 Z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#E65100"
+            android:strokeWidth="1.8"
+            android:pathData="M 24 22 L 84 22 Q 88 22 88 26 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 26 Q 20 22 24 22 Z" />
 
-    <!-- Ribbon / ribbon tails at bottom -->
-    <path
-        android:fillColor="#FFCA28"
-        android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
-    <path
-        android:fillColor="#FF8F00"
-        android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z"
-        android:fillAlpha="0.3" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="0.5"
-        android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
+        <!-- Certificate inner border -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#E65100"
+            android:strokeWidth="0.9"
+            android:strokeAlpha="0.6"
+            android:pathData="M 29 27 L 79 27 Q 81 27 81 29 L 81 65 Q 81 67 79 67 L 29 67 Q 27 67 27 65 L 27 29 Q 27 27 29 27 Z" />
 
-    <!-- Seal outer circle -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="1.5"
-        android:pathData="M 54 30 A 14 14 0 1 1 54 58 A 14 14 0 1 1 54 30 Z" />
+        <!-- Seal circles -->
+        <path
+            android:fillColor="#FFB300"
+            android:strokeColor="#E65100"
+            android:strokeWidth="1.5"
+            android:pathData="M 54 33 A 13 13 0 1 1 54 59 A 13 13 0 1 1 54 33 Z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#E65100"
+            android:strokeWidth="0.8"
+            android:strokeAlpha="0.6"
+            android:pathData="M 54 36 A 10 10 0 1 1 54 56 A 10 10 0 1 1 54 36 Z" />
 
-    <!-- Seal inner circle -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="0.8"
-        android:strokeAlpha="0.5"
-        android:pathData="M 54 33 A 11 11 0 1 1 54 55 A 11 11 0 1 1 54 33 Z" />
+        <!-- Star in seal center -->
+        <path
+            android:fillColor="#E65100"
+            android:pathData="M 54 38 L 56.2 43.2 L 61.5 43.7 L 57.4 47.3 L 58.8 52.5 L 54 49.5 L 49.2 52.5 L 50.6 47.3 L 46.5 43.7 L 51.8 43.2 Z" />
 
-    <!-- Star in seal center -->
-    <path
-        android:fillColor="#E65100"
-        android:fillAlpha="0.9"
-        android:pathData="M 54 35 L 56.5 41 L 62.5 41.5 L 57.8 45.5 L 59.5 51.5 L 54 48 L 48.5 51.5 L 50.2 45.5 L 45.5 41.5 L 51.5 41 Z" />
-
-    <!-- Certificate lines (text representation) -->
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="1"
-        android:strokeAlpha="0.5"
-        android:strokeLineCap="round"
-        android:pathData="M 34 30 L 48 30" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="1"
-        android:strokeAlpha="0.5"
-        android:strokeLineCap="round"
-        android:pathData="M 34 56 L 50 56" />
-    <path
-        android:fillColor="@android:color/transparent"
-        android:strokeColor="#E65100"
-        android:strokeWidth="1"
-        android:strokeAlpha="0.5"
-        android:strokeLineCap="round"
-        android:pathData="M 34 60 L 45 60" />
-
+        <!-- Decorative lines -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#E65100"
+            android:strokeWidth="1.2"
+            android:strokeAlpha="0.6"
+            android:strokeLineCap="round"
+            android:pathData="M 33 34 L 40 34 M 68 34 L 75 34 M 33 58 L 42 58 M 66 58 L 75 58" />
+    </group>
 </vector>

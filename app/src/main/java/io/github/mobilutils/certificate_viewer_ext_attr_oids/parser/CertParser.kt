@@ -1,191 +1,227 @@
 package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
 
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.AlternativeNameEntry
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ChainRole
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ExtensionEntry
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ParsedCertificate
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.RdnAttribute
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.StandardExtensionEntry
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
+import org.bouncycastle.asn1.ASN1BitString
+import org.bouncycastle.asn1.ASN1Boolean
 import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Enumerated
+import org.bouncycastle.asn1.ASN1GeneralizedTime
 import org.bouncycastle.asn1.ASN1Integer
-import org.bouncycastle.asn1.ASN1Object
+import org.bouncycastle.asn1.ASN1Null
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
 import org.bouncycastle.asn1.ASN1Set
 import org.bouncycastle.asn1.ASN1String
 import org.bouncycastle.asn1.ASN1TaggedObject
-import org.bouncycastle.asn1.DEROctetString
-import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.ASN1UTCTime
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess
+import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.CRLDistPoint
+import org.bouncycastle.asn1.x509.Certificate
+import org.bouncycastle.asn1.x509.CertificatePolicies
+import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.Extensions
-import org.bouncycastle.asn1.x509.KeyPurposeId
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.GeneralSubtree
 import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.NameConstraints
+import org.bouncycastle.asn1.x509.PolicyQualifierId
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
+import org.bouncycastle.asn1.x509.UserNotice
+import org.bouncycastle.util.encoders.Base64
 import org.bouncycastle.util.encoders.Hex
-import java.security.KeyFactory
+import java.net.InetAddress
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.security.PublicKey
-import java.security.cert.X509Certificate
 import java.security.cert.CertificateParsingException
-import java.util.Date
+import java.security.cert.X509Certificate
+import java.security.interfaces.DSAPublicKey
+import java.security.interfaces.ECPublicKey
+import java.security.interfaces.RSAPublicKey
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /**
- * Pure-Kotlin X.509 certificate parser using Bouncy Castle for full ASN.1/OID decoding.
- *
- * This class is stateless and has no Android dependencies, making it trivial to unit-test.
+ * Pure-Kotlin X.509 certificate parser using public Bouncy Castle ASN.1 APIs (no reflection,
+ * no JCA "BC" provider lookups, no Android framework dependencies).
  */
 object CertParser {
 
-    // ── OID → human-readable label map ──────────────────────────────────
-    private val OID_LABELS: Map<String, String> by lazy {
-        mapOf(
-            // RFC 5280 standard extension OIDs (numeric)
-            "2.5.29.1"  to "Authority Information Access",
-            "2.5.29.2"  to "Key Usage",
-            "2.5.29.3"  to "Extended Key Usage",
-            "2.5.29.9"  to "Subject Directory Attributes",
-            "2.5.29.14" to "Subject Key Identifier",
-            "2.5.29.15" to "Key Usage",
-            "2.5.29.16" to "Private Key Usage Period",
-            "2.5.29.17" to "Subject Alternative Name",
-            "2.5.29.18" to "Issuer Alternative Name",
-            "2.5.29.19" to "Basic Constraints",
-            "2.5.29.20" to "CRL Number",
-            "2.5.29.21" to "Reason Code",
-            "2.5.29.23" to "Index Refresh Time",
-            "2.5.29.30" to "Name Constraints",
-            "2.5.29.32" to "Certificate Policies",
-            "2.5.29.33" to "Policy Mappings",
-            "2.5.29.35" to "Authority Key Identifier",
-            "2.5.29.36" to "Certificate Policy Constraints",
-            "2.5.29.37" to "Extended Key Usage",
-            "2.5.29.46" to "Freshest CRL",
-            "2.5.29.54" to "Inhibit Any Policy",
+    private const val MAX_ASN1_DEPTH = 16
+    private const val EXPIRING_SOON_THRESHOLD_DAYS = 30L
+    private const val OID_MS_TEMPLATE_V1 = "1.3.6.1.4.1.311.20.2"
+    private const val OID_MS_TEMPLATE_V2 = "1.3.6.1.4.1.311.21.7"
+    private const val OID_MS_NTDS_CA_SECURITY = "1.3.6.1.4.1.311.25.2"
+    private const val OID_MS_NTDS_OBJECT_SID = "1.3.6.1.4.1.311.25.2.1"
 
-            // EKU OIDs
-            "1.3.6.1.5.5.7.3.1"  to "TLS Web Server Authentication",
-            "1.3.6.1.5.5.7.3.2"  to "TLS Web Client Authentication",
-            "1.3.6.1.5.5.7.3.3"  to "Code Signing",
-            "1.3.6.1.5.5.7.3.4"  to "E-mail Protection",
-            "1.3.6.1.5.5.7.3.5"  to "IPSec End System",
-            "1.3.6.1.5.5.7.3.6"  to "IPSec Tunnel",
-            "1.3.6.1.5.5.7.3.7"  to "IPSec User",
-            "1.3.6.1.5.5.7.3.8"  to "Time Stamping",
-            "1.3.6.1.5.5.7.3.9"  to "OCSP Signing",
-            "1.3.6.1.5.5.7.3.10" to "IPCom Individual",
-
-            // Microsoft OID prefixes
-            "1.2.840.113533.7.65.0"  to "MS Commercial Application",
-            "1.2.840.113533.7.65.1" to "MS Code Signing",
-            "1.2.840.113533.7.65.2" to "MS Secure Email",
-            "1.2.840.113533.7.65.4" to "MS Server Gated Crypto",
-            "1.2.840.113533.7.65.5" to "MS Encrypted File System",
-
-            // Common name OIDs
-            "0.9.2342.19200300.100.1.25" to "ID_AD_CAIssuers",
-            "1.3.6.1.5.5.7.1.1"  to "Authority Information Access",
-            "1.3.6.1.5.5.7.1.2"  to "Authority Information Access (OCSP)",
-            "1.3.6.1.4.1.311.21.21" to "MS Certificate Template",
-        )
-    }
+    private val ISO_UTC_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC)
 
     /**
-     * Parse an X.509 certificate chain into an exhaustive [ParsedCertificate].
-     *
-     * @param chain the certificate chain (at least one cert required)
-     * @throws CertificateParsingException if the certificate cannot be parsed
+     * Parse an entire X.509 certificate chain into a list of [ParsedCertificate] entries.
      */
     @Throws(CertificateParsingException::class)
-    fun parseCertificateChain(chain: List<X509Certificate>): ParsedCertificate {
+    fun parseCertificateChain(
+        chain: List<X509Certificate>,
+        source: CertificateSource = CertificateSource.KEYCHAIN,
+        alias: String? = null,
+        now: Instant = Instant.now(),
+    ): List<ParsedCertificate> {
         if (chain.isEmpty()) {
             throw CertificateParsingException("Certificate chain is empty")
         }
 
-        val cert = chain[0]
+        return chain.mapIndexed { index, cert ->
+            parseCertificate(
+                cert = cert,
+                chainIndex = index,
+                chainLength = chain.size,
+                source = source,
+                alias = alias,
+                now = now,
+            )
+        }
+    }
 
-        // ── Basic fields ──────────────────────────────────────────────
-        val subject = cert.subjectX500Principal.name
-        val issuer = cert.issuerX500Principal.name
-        val serial = cert.serialNumber.toString(16).uppercase()
-
-        // ── Subject Alternative Names ─────────────────────────────────
-        val sanEntries = try {
-            val sanList = cert.subjectAlternativeNames ?: emptyList<List<Any>>()
-            sanList.mapNotNull { entry ->
-                if (entry.size == 2) {
-                    val type = entry[0] as? Int ?: return@mapNotNull null
-                    val value = entry[1] as? String ?: return@mapNotNull null
-                    AlternativeNameEntry(type, value)
-                } else null
-            }
+    /**
+     * Parse a single [X509Certificate] with optional chain position metadata.
+     */
+    @Throws(CertificateParsingException::class)
+    fun parseCertificate(
+        cert: X509Certificate,
+        chainIndex: Int = 0,
+        chainLength: Int = 1,
+        source: CertificateSource = CertificateSource.KEYCHAIN,
+        alias: String? = null,
+        now: Instant = Instant.now(),
+    ): ParsedCertificate {
+        val encoded = try {
+            cert.encoded
         } catch (e: Exception) {
-            emptyList()
+            throw CertificateParsingException("Failed to encode certificate: ${e.message}", e)
         }
 
-        // ── Validity ──────────────────────────────────────────────────
-        val notBefore = cert.notBefore
-        val notAfter = cert.notAfter
-        val now = Date()
-        val daysUntilExpiry = kotlin.math.ceil(
-            (notAfter.time - now.time).toDouble() / (1000.0 * 60 * 60 * 24)
-        ).toLong()
-
-        // ── Public key ────────────────────────────────────────────────
-        val publicKey = cert.publicKey
-        val pubAlgo = publicKey.algorithm
-        val pubKeySize = when (publicKey) {
-            is java.security.interfaces.RSAPublicKey -> publicKey.modulus.bitLength()
-            is java.security.interfaces.ECPublicKey -> {
-                publicKey.params?.curve?.field?.fieldSize ?: -1
-            }
-            is java.security.interfaces.DSAPublicKey -> {
-                publicKey.params?.p?.bitLength() ?: -1
-            }
-            else -> -1
+        val bcCert = try {
+            Certificate.getInstance(encoded)
+        } catch (e: Exception) {
+            throw CertificateParsingException("Failed to parse X.509 ASN.1 structure: ${e.message}", e)
         }
 
-        // ── Signature algorithm ───────────────────────────────────────
-        val sigAlgo = cert.sigAlgName
-
-        // ── SHA-256 fingerprint ───────────────────────────────────────
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
-        val sha256Hex = sha256.joinToString(":") { "%02X".format(it) }
-
-        // ── Self-signed check ─────────────────────────────────────────
-        val isSelfSigned = cert.subjectX500Principal.equals(cert.issuerX500Principal)
-
-        // ── Chain length ──────────────────────────────────────────────
-        val chainLength = chain.size
-
-        val bcCert = org.bouncycastle.asn1.x509.Certificate.getInstance(cert.encoded)
         val extensions = bcCert.tbsCertificate.extensions
 
-        // ── Standard extensions ───────────────────────────────────────
-        val standardExtensions = parseStandardExtensions(extensions)
+        // ── Subject & Issuer RDNs (including custom / private company OIDs) ──
+        val subject = cert.subjectX500Principal.name
+        val issuer = cert.issuerX500Principal.name
+        val subjectAttributes = parseX500Name(bcCert.subject)
+        val issuerAttributes = parseX500Name(bcCert.issuer)
 
-        // ── All extensions (including custom OIDs) ────────────────────
-        val allExtensions = parseAllExtensions(extensions)
+        // ── Serial Number (Hex + Decimal) ─────────────────────────────
+        val serialBytes = cert.serialNumber.toByteArray()
+        val serialHex = serialBytes
+            .dropWhile { it == 0.toByte() }
+            .ifEmpty { listOf(0.toByte()) }
+            .joinToString(":") { "%02X".format(it) }
+        val serialDecimal = cert.serialNumber.toString(10)
 
-        // ── Raw formats ───────────────────────────────────────────────
-        val rawPem = try {
-            cert.toPEM()
-        } catch (_: Exception) {
-            null
+        // ── Alternative Names (full GeneralNames decoding incl. otherName) ──
+        val sanEntries = parseAlternativeNames(extensions, Extension.subjectAlternativeName)
+        val ianEntries = parseAlternativeNames(extensions, Extension.issuerAlternativeName)
+
+        // ── Primary Display Name ──────────────────────────────────────
+        val primaryName = subjectAttributes.firstOrNull { it.shortName == "CN" }?.value
+            ?.takeIf { it.isNotBlank() }
+            ?: sanEntries.firstOrNull()?.value?.takeIf { it.isNotBlank() }
+            ?: subjectAttributes.firstOrNull { it.shortName == "O" }?.value?.takeIf { it.isNotBlank() }
+            ?: subject.ifBlank { "(Unnamed Certificate)" }
+
+        // ── Validity (accurate Instant comparison) ────────────────────
+        val notBefore = cert.notBefore.toInstant()
+        val notAfter = cert.notAfter.toInstant()
+        val (validityStatus, daysUntilExpiry, daysUntilValid) = evaluateValidity(notBefore, notAfter, now)
+
+        // ── Public Key (JCA + Android 9 Bouncy Castle SPKI fallback) ──
+        val (pubAlgo, pubCurveOrDetail, pubKeySize) = parsePublicKeyInfo(cert, bcCert)
+
+        // ── Signature Algorithm & Fingerprints ────────────────────────
+        val sigAlgo = cert.sigAlgName ?: bcCert.signatureAlgorithm.algorithm.id
+        val sha256Hex = digestHex("SHA-256", encoded)
+        val sha1Hex = digestHex("SHA-1", encoded)
+
+        // ── Self-Issued vs Verified Self-Signed ───────────────────────
+        val isSelfIssued = cert.subjectX500Principal == cert.issuerX500Principal
+        val isSelfSigned = isSelfIssued && runCatching { cert.verify(cert.publicKey) }.isSuccess
+
+        // ── SKI / AKI extraction for chain linkage ────────────────────
+        val skiHex = extractSkiHex(extensions)
+        val akiHex = extractAkiKeyIdHex(extensions)
+
+        // ── Chain Role ────────────────────────────────────────────────
+        val isCa = extensions?.getExtension(Extension.basicConstraints)?.let { ext ->
+            runCatching { BasicConstraints.getInstance(ext.parsedValue).isCA }.getOrDefault(false)
+        } ?: false
+        val chainRole = when {
+            chainLength <= 1 -> ChainRole.SINGLE
+            chainIndex == 0 -> ChainRole.LEAF
+            chainIndex == chainLength - 1 && (isSelfSigned || isSelfIssued) -> ChainRole.ROOT_CA
+            isCa -> ChainRole.INTERMEDIATE_CA
+            else -> ChainRole.INTERMEDIATE_CA
         }
 
-        val rawDerHex = Hex.toHexString(cert.encoded).uppercase()
+        // ── Extensions ────────────────────────────────────────────────
+        val standardExtensions = parseStandardExtensions(extensions)
+        val allExtensions = parseAllExtensions(extensions)
+
+        // ── Raw Formats ───────────────────────────────────────────────
+        val rawPem = runCatching { toPem(encoded) }.getOrNull()
+        val rawDerHex = Hex.toHexString(encoded).uppercase()
 
         return ParsedCertificate(
+            version = cert.version,
+            primaryName = primaryName,
             subject = subject,
+            subjectAttributes = subjectAttributes,
             issuer = issuer,
-            serialNumber = serial,
+            issuerAttributes = issuerAttributes,
+            serialNumberHex = serialHex,
+            serialNumberDecimal = serialDecimal,
             subjectAlternativeNames = sanEntries,
+            issuerAlternativeNames = ianEntries,
             notBefore = notBefore,
             notAfter = notAfter,
+            validityStatus = validityStatus,
             daysUntilExpiry = daysUntilExpiry,
+            daysUntilValid = daysUntilValid,
             publicKeyAlgorithm = pubAlgo,
+            publicKeyCurveOrDetail = pubCurveOrDetail,
             publicKeySize = pubKeySize,
             signatureAlgorithm = sigAlgo,
             sha256Fingerprint = sha256Hex,
+            sha1Fingerprint = sha1Hex,
+            subjectKeyIdentifier = skiHex,
+            authorityKeyIdentifier = akiHex,
+            isSelfIssued = isSelfIssued,
             isSelfSigned = isSelfSigned,
+            chainIndex = chainIndex,
             chainLength = chainLength,
+            chainRole = chainRole,
+            source = source,
+            alias = alias,
             standardExtensions = standardExtensions,
             allExtensions = allExtensions,
             rawPem = rawPem,
@@ -193,263 +229,687 @@ object CertParser {
         )
     }
 
-    // ── Standard extension decoders ───────────────────────────────────────
+    /**
+     * Get the human-readable label for an OID via [OidRegistry].
+     */
+    fun getOidLabel(oid: String): String = OidRegistry.getLabel(oid)
+
+    /**
+     * Check if a child certificate's AKI matches its parent certificate's SKI.
+     * Returns null when either certificate omits AKI/SKI.
+     */
+    fun isChainLinkMatched(child: ParsedCertificate, parent: ParsedCertificate): Boolean? {
+        val childAki = child.authorityKeyIdentifier ?: return null
+        val parentSki = parent.subjectKeyIdentifier ?: return null
+        return childAki.equals(parentSki, ignoreCase = true)
+    }
+
+    // ── Validity Evaluation ───────────────────────────────────────────
+
+    internal fun evaluateValidity(
+        notBefore: Instant,
+        notAfter: Instant,
+        now: Instant,
+    ): Triple<ValidityStatus, Long, Long> {
+        if (now.isAfter(notAfter)) {
+            val expiredHours = Duration.between(notAfter, now).toHours()
+            val daysExpired = (expiredHours / 24L).coerceAtLeast(1L)
+            return Triple(ValidityStatus.EXPIRED, -daysExpired, 0L)
+        }
+
+        val hoursUntilExpiry = Duration.between(now, notAfter).toHours()
+        val daysUntilExpiry = hoursUntilExpiry / 24L
+
+        if (now.isBefore(notBefore)) {
+            val hoursUntilValid = Duration.between(now, notBefore).toHours()
+            val daysUntilValid = ((hoursUntilValid + 23L) / 24L).coerceAtLeast(1L)
+            return Triple(ValidityStatus.NOT_YET_VALID, daysUntilExpiry, daysUntilValid)
+        }
+
+        val status = if (daysUntilExpiry <= EXPIRING_SOON_THRESHOLD_DAYS) {
+            ValidityStatus.EXPIRING_SOON
+        } else {
+            ValidityStatus.VALID
+        }
+        return Triple(status, daysUntilExpiry, 0L)
+    }
+
+    // ── X.500 Distinguished Name Parsing ──────────────────────────────
+
+    private fun parseX500Name(name: X500Name?): List<RdnAttribute> {
+        if (name == null) return emptyList()
+        val attributes = mutableListOf<RdnAttribute>()
+        for (rdn in name.rdNs) {
+            for (atv in rdn.typesAndValues) {
+                val oid = atv.type.id
+                val info = OidRegistry.resolve(oid)
+                val value = when (val raw = atv.value) {
+                    is ASN1String -> raw.string
+                    else -> asn1ToString(raw, indent = 0, depth = 0)
+                }
+                attributes.add(
+                    RdnAttribute(
+                        oid = oid,
+                        shortName = info.shortName,
+                        label = info.label,
+                        value = value,
+                        isPrivateEnterprise = info.isPrivateEnterprise,
+                        enterprisePen = info.enterprisePen,
+                    )
+                )
+            }
+        }
+        return attributes
+    }
+
+    // ── Public Key Parsing (with Android 9 Bouncy Castle SPKI Fallback) ─
+
+    private fun parsePublicKeyInfo(
+        cert: X509Certificate,
+        bcCert: Certificate,
+    ): Triple<String, String?, Int?> {
+        val spki = bcCert.subjectPublicKeyInfo
+        val spkiAlgOid = spki.algorithm.algorithm.id
+        val spkiAlgInfo = OidRegistry.resolveKeyOrCurve(spkiAlgOid)
+
+        val curveFromSpki = runCatching {
+            val params = spki.algorithm.parameters
+            if (params is ASN1ObjectIdentifier) {
+                OidRegistry.resolveKeyOrCurve(params.id) ?: (params.id to null)
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        val jcaKey = runCatching { cert.publicKey }.getOrNull()
+        val algorithm = when {
+            spkiAlgInfo != null -> spkiAlgInfo.first
+            jcaKey != null && jcaKey.algorithm.isNotBlank() -> jcaKey.algorithm
+            else -> spkiAlgOid
+        }
+
+        val bitSize: Int? = when (jcaKey) {
+            is RSAPublicKey -> jcaKey.modulus.bitLength()
+            is ECPublicKey -> jcaKey.params?.curve?.field?.fieldSize ?: curveFromSpki?.second
+            is DSAPublicKey -> jcaKey.params?.p?.bitLength()
+            else -> curveFromSpki?.second ?: spkiAlgInfo?.second
+        }
+
+        val detail = curveFromSpki?.first
+        return Triple(algorithm, detail, bitSize)
+    }
+
+    // ── Alternative Names (GeneralNames incl. otherName & IPv4/IPv6) ──
+
+    private fun parseAlternativeNames(
+        extensions: Extensions?,
+        extOid: ASN1ObjectIdentifier,
+    ): List<AlternativeNameEntry> {
+        val ext = extensions?.getExtension(extOid) ?: return emptyList()
+        return runCatching {
+            val generalNames = GeneralNames.getInstance(ext.parsedValue)
+            generalNames.names.map { gn -> decodeGeneralName(gn) }
+        }.getOrElse { emptyList() }
+    }
+
+    private fun decodeGeneralName(gn: GeneralName): AlternativeNameEntry {
+        val tag = gn.tagNo
+        return when (tag) {
+            GeneralName.otherName -> decodeOtherName(gn)
+            GeneralName.rfc822Name -> AlternativeNameEntry(tag, "Email", asn1LeafString(gn.name))
+            GeneralName.dNSName -> AlternativeNameEntry(tag, "DNS", asn1LeafString(gn.name))
+            GeneralName.x400Address -> AlternativeNameEntry(tag, "X.400", asn1ToString(gn.name, 0, 0))
+            GeneralName.directoryName -> AlternativeNameEntry(tag, "DirName", X500Name.getInstance(gn.name).toString())
+            GeneralName.ediPartyName -> AlternativeNameEntry(tag, "EDI Party", asn1ToString(gn.name, 0, 0))
+            GeneralName.uniformResourceIdentifier -> AlternativeNameEntry(tag, "URI", asn1LeafString(gn.name))
+            GeneralName.iPAddress -> AlternativeNameEntry(tag, "IP", decodeIpAddress(gn.name))
+            GeneralName.registeredID -> {
+                val oid = ASN1ObjectIdentifier.getInstance(gn.name).id
+                val info = OidRegistry.resolve(oid)
+                val display = if (info.label != oid) "$oid (${info.label})" else oid
+                AlternativeNameEntry(
+                    tagNo = tag,
+                    typeLabel = "RID",
+                    value = display,
+                    oid = oid,
+                    oidLabel = info.label,
+                    isPrivateEnterprise = info.isPrivateEnterprise,
+                    enterprisePen = info.enterprisePen,
+                )
+            }
+            else -> AlternativeNameEntry(tag, "Tag[$tag]", asn1ToString(gn.name, 0, 0))
+        }
+    }
+
+    private fun decodeOtherName(gn: GeneralName): AlternativeNameEntry {
+        return runCatching {
+            val seq = ASN1Sequence.getInstance(gn.name)
+            val typeId = ASN1ObjectIdentifier.getInstance(seq.getObjectAt(0)).id
+            val info = OidRegistry.resolve(typeId)
+            val rawVal = if (seq.size() > 1) {
+                val second = seq.getObjectAt(1).toASN1Primitive()
+                if (second is ASN1TaggedObject) second.baseObject else second
+            } else {
+                null
+            }
+            val valueStr = when (rawVal) {
+                null -> ""
+                is ASN1String -> rawVal.string
+                else -> asn1ToString(rawVal, 0, 0)
+            }
+            val typeLabel = if (info.label != typeId) "otherName (${info.label})" else "otherName"
+            AlternativeNameEntry(
+                tagNo = GeneralName.otherName,
+                typeLabel = typeLabel,
+                value = valueStr,
+                oid = typeId,
+                oidLabel = info.label,
+                isPrivateEnterprise = info.isPrivateEnterprise,
+                enterprisePen = info.enterprisePen,
+            )
+        }.getOrElse {
+            AlternativeNameEntry(GeneralName.otherName, "otherName", asn1ToString(gn.name, 0, 0))
+        }
+    }
+
+    private fun decodeIpAddress(name: ASN1Encodable): String {
+        val octets = ASN1OctetString.getInstance(name).octets
+        return when (octets.size) {
+            4, 16 -> runCatching { InetAddress.getByAddress(octets).hostAddress ?: formatColonHex(octets) }
+                .getOrElse { formatColonHex(octets) }
+            8 -> {
+                val ip = runCatching { InetAddress.getByAddress(octets.copyOfRange(0, 4)).hostAddress }.getOrNull()
+                val mask = runCatching { InetAddress.getByAddress(octets.copyOfRange(4, 8)).hostAddress }.getOrNull()
+                if (ip != null && mask != null) "$ip / $mask" else formatColonHex(octets)
+            }
+            32 -> {
+                val ip = runCatching { InetAddress.getByAddress(octets.copyOfRange(0, 16)).hostAddress }.getOrNull()
+                val mask = runCatching { InetAddress.getByAddress(octets.copyOfRange(16, 32)).hostAddress }.getOrNull()
+                if (ip != null && mask != null) "$ip / $mask" else formatColonHex(octets)
+            }
+            else -> formatColonHex(octets)
+        }
+    }
+
+    // ── Standard & Enterprise Extension Decoders ──────────────────────
 
     private fun parseStandardExtensions(extensions: Extensions?): List<StandardExtensionEntry> {
         if (extensions == null) return emptyList()
-
         val result = mutableListOf<StandardExtensionEntry>()
 
-        // Key Usage
-        val kuExt = extensions.getExtension(Extension.keyUsage)
-        if (kuExt != null) {
-            val usage = try {
-                val ku = KeyUsage.getInstance(getExtensionValue(kuExt))
-                val sb = StringBuilder()
-                if (ku.hasUsages(KeyUsage.digitalSignature)) sb.append("DigitalSignature, ")
-                if (ku.hasUsages(KeyUsage.nonRepudiation)) sb.append("ContentCommitment, ")
-                if (ku.hasUsages(KeyUsage.keyEncipherment)) sb.append("KeyEncipherment, ")
-                if (ku.hasUsages(KeyUsage.dataEncipherment)) sb.append("DataEncipherment, ")
-                if (ku.hasUsages(KeyUsage.keyAgreement)) sb.append("KeyAgreement, ")
-                if (ku.hasUsages(KeyUsage.keyCertSign)) sb.append("KeyCertSign, ")
-                if (ku.hasUsages(KeyUsage.cRLSign)) sb.append("CRLSign, ")
-                if (ku.hasUsages(KeyUsage.encipherOnly)) sb.append("EncipherOnly, ")
-                if (ku.hasUsages(KeyUsage.decipherOnly)) sb.append("DecipherOnly, ")
-                sb.removeSuffix(", ")
-                sb.toString().ifEmpty { "None" }
-            } catch (e: Exception) {
-                "Parse error: ${e.message}"
-            }
-            result.add(StandardExtensionEntry(
-                oid = Extension.keyUsage.toString(),
-                critical = kuExt.isCritical,
-                label = "Key Usage",
-                value = usage
-            ))
+        // Key Usage (2.5.29.15)
+        extensions.getExtension(Extension.keyUsage)?.let { ext ->
+            val value = runCatching {
+                val ku = KeyUsage.getInstance(ext.parsedValue)
+                buildList {
+                    if (ku.hasUsages(KeyUsage.digitalSignature)) add("Digital Signature")
+                    if (ku.hasUsages(KeyUsage.nonRepudiation)) add("Content Commitment (Non-Repudiation)")
+                    if (ku.hasUsages(KeyUsage.keyEncipherment)) add("Key Encipherment")
+                    if (ku.hasUsages(KeyUsage.dataEncipherment)) add("Data Encipherment")
+                    if (ku.hasUsages(KeyUsage.keyAgreement)) add("Key Agreement")
+                    if (ku.hasUsages(KeyUsage.keyCertSign)) add("Certificate Sign")
+                    if (ku.hasUsages(KeyUsage.cRLSign)) add("CRL Sign")
+                    if (ku.hasUsages(KeyUsage.encipherOnly)) add("Encipher Only")
+                    if (ku.hasUsages(KeyUsage.decipherOnly)) add("Decipher Only")
+                }.joinToString(", ").ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.keyUsage.id, ext.isCritical, "Key Usage", value))
         }
 
-        // Extended Key Usage
-        val ekuExt = extensions.getExtension(Extension.extendedKeyUsage)
-        if (ekuExt != null) {
-            val usage = try {
-                val ekus = DERSequence.getInstance(getExtensionValue(ekuExt))
-                val sb = StringBuilder()
-                for (i in 0 until ekus.size()) {
-                    val purpose = KeyPurposeId.getInstance(ekus.getObjectAt(i))
-                    sb.append(keyPurposeIdLabel(purpose)).append(", ")
-                }
-                sb.removeSuffix(", ")
-                sb.toString().ifEmpty { "None" }
-            } catch (e: Exception) {
-                "Parse error: ${e.message}"
-            }
-            result.add(StandardExtensionEntry(
-                oid = Extension.extendedKeyUsage.toString(),
-                critical = ekuExt.isCritical,
-                label = "Extended Key Usage",
-                value = usage
-            ))
+        // Extended Key Usage (2.5.29.37)
+        extensions.getExtension(Extension.extendedKeyUsage)?.let { ext ->
+            val value = runCatching {
+                val eku = ExtendedKeyUsage.getInstance(ext.parsedValue)
+                eku.usages.joinToString("\n") { purpose ->
+                    val oid = purpose.id
+                    val label = OidRegistry.getLabel(oid)
+                    if (label != oid) "$label ($oid)" else oid
+                }.ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.extendedKeyUsage.id, ext.isCritical, "Extended Key Usage", value))
         }
 
-        // Basic Constraints
-        val bcExt = extensions.getExtension(Extension.basicConstraints)
-        if (bcExt != null) {
-            val bc = try {
-                val constraint = org.bouncycastle.asn1.x509.BasicConstraints.getInstance(getExtensionValue(bcExt))
-                if (constraint.isCA) {
-                    val maxPath = constraint.pathLenConstraint
-                    if (maxPath != null) "CA: true, Max Path Length: $maxPath"
-                    else "CA: true"
+        // Basic Constraints (2.5.29.19)
+        extensions.getExtension(Extension.basicConstraints)?.let { ext ->
+            val value = runCatching {
+                val bc = BasicConstraints.getInstance(ext.parsedValue)
+                if (bc.isCA) {
+                    val pathLen = bc.pathLenConstraint
+                    if (pathLen != null) "CA: true, Max Path Length: $pathLen" else "CA: true"
                 } else {
                     "CA: false"
                 }
-            } catch (e: Exception) {
-                "Parse error: ${e.message}"
-            }
-            result.add(StandardExtensionEntry(
-                oid = Extension.basicConstraints.toString(),
-                critical = bcExt.isCritical,
-                label = "Basic Constraints",
-                value = bc
-            ))
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.basicConstraints.id, ext.isCritical, "Basic Constraints", value))
         }
 
-        // Subject Key Identifier
-        val skiExt = extensions.getExtension(Extension.subjectKeyIdentifier)
-        if (skiExt != null) {
-            val id = try {
-                val ski = org.bouncycastle.asn1.x509.SubjectKeyIdentifier.getInstance(getExtensionValue(skiExt))
-                val bytes = ski.keyIdentifier
-                bytes.joinToString("") { "%02X".format(it) }
-            } catch (e: Exception) {
-                "Parse error: ${e.message}"
-            }
-            result.add(StandardExtensionEntry(
-                oid = Extension.subjectKeyIdentifier.toString(),
-                critical = skiExt.isCritical,
-                label = "Subject Key Identifier",
-                value = id
-            ))
+        // Subject Key Identifier (2.5.29.14)
+        extensions.getExtension(Extension.subjectKeyIdentifier)?.let { ext ->
+            val value = runCatching {
+                val ski = SubjectKeyIdentifier.getInstance(ext.parsedValue)
+                formatColonHex(ski.keyIdentifier)
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.subjectKeyIdentifier.id, ext.isCritical, "Subject Key Identifier", value))
         }
 
-        // Authority Key Identifier
-        val akiExt = extensions.getExtension(Extension.authorityKeyIdentifier)
-        if (akiExt != null) {
-            val id = try {
-                val aki = org.bouncycastle.asn1.x509.AuthorityKeyIdentifier.getInstance(
-                    DERSequence.getInstance(getExtensionValue(akiExt))
-                )
-                val keyId = aki.keyIdentifier
-                if (keyId != null && keyId.isNotEmpty()) {
-                    keyId.joinToString("") { "%02X".format(it) }
-                } else {
-                    "N/A (no key identifier)"
+        // Authority Key Identifier (2.5.29.35)
+        extensions.getExtension(Extension.authorityKeyIdentifier)?.let { ext ->
+            val value = runCatching {
+                val aki = AuthorityKeyIdentifier.getInstance(ext.parsedValue)
+                buildList {
+                    aki.keyIdentifier?.takeIf { it.isNotEmpty() }?.let { add("Key ID: ${formatColonHex(it)}") }
+                    aki.authorityCertIssuer?.names?.takeIf { it.isNotEmpty() }?.let { names ->
+                        val issuerText = names.joinToString(", ") { decodeGeneralName(it).let { d -> "${d.typeLabel}: ${d.value}" } }
+                        add("Issuer: $issuerText")
+                    }
+                    aki.authorityCertSerialNumber?.let { serial ->
+                        add("Serial: ${serial.toString(16).uppercase()}")
+                    }
+                }.joinToString("\n").ifEmpty { "N/A" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.authorityKeyIdentifier.id, ext.isCritical, "Authority Key Identifier", value))
+        }
+
+        // Authority Information Access (1.3.6.1.5.5.7.1.1)
+        extensions.getExtension(Extension.authorityInfoAccess)?.let { ext ->
+            val value = runCatching {
+                val aia = AuthorityInformationAccess.getInstance(ext.parsedValue)
+                aia.accessDescriptions.joinToString("\n") { ad ->
+                    val methodOid = ad.accessMethod.id
+                    val methodLabel = OidRegistry.getLabel(methodOid)
+                    val location = decodeGeneralName(ad.accessLocation)
+                    "$methodLabel: ${location.value}"
+                }.ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.authorityInfoAccess.id, ext.isCritical, "Authority Information Access", value))
+        }
+
+        // Subject Information Access (1.3.6.1.5.5.7.1.11)
+        extensions.getExtension(Extension.subjectInfoAccess)?.let { ext ->
+            val value = runCatching {
+                val sia = AuthorityInformationAccess.getInstance(ext.parsedValue)
+                sia.accessDescriptions.joinToString("\n") { ad ->
+                    val methodOid = ad.accessMethod.id
+                    val methodLabel = OidRegistry.getLabel(methodOid)
+                    val location = decodeGeneralName(ad.accessLocation)
+                    "$methodLabel: ${location.value}"
+                }.ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.subjectInfoAccess.id, ext.isCritical, "Subject Information Access", value))
+        }
+
+        // CRL Distribution Points (2.5.29.31)
+        extensions.getExtension(Extension.cRLDistributionPoints)?.let { ext ->
+            val value = runCatching {
+                val crlDist = CRLDistPoint.getInstance(ext.parsedValue)
+                crlDist.distributionPoints.mapNotNull { dp ->
+                    val name = dp.distributionPoint?.name
+                    if (name is GeneralNames) {
+                        name.names.joinToString("\n") { decodeGeneralName(it).let { d -> "${d.typeLabel}: ${d.value}" } }
+                    } else {
+                        dp.toString()
+                    }
+                }.joinToString("\n").ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.cRLDistributionPoints.id, ext.isCritical, "CRL Distribution Points", value))
+        }
+
+        // Certificate Policies (2.5.29.32)
+        extensions.getExtension(Extension.certificatePolicies)?.let { ext ->
+            val value = runCatching {
+                val policies = CertificatePolicies.getInstance(ext.parsedValue)
+                policies.policyInformation.joinToString("\n") { pi ->
+                    val oid = pi.policyIdentifier.id
+                    val label = OidRegistry.getLabel(oid)
+                    val header = if (label != oid) "$label ($oid)" else oid
+                    val qualifiers = pi.policyQualifiers
+                    if (qualifiers == null || qualifiers.size() == 0) {
+                        header
+                    } else {
+                        val qualLines = (0 until qualifiers.size()).mapNotNull { i ->
+                            val qSeq = ASN1Sequence.getInstance(qualifiers.getObjectAt(i))
+                            val qId = ASN1ObjectIdentifier.getInstance(qSeq.getObjectAt(0))
+                            val qVal = if (qSeq.size() > 1) qSeq.getObjectAt(1) else null
+                            when {
+                                qId == PolicyQualifierId.id_qt_cps && qVal != null -> "  CPS: ${asn1LeafString(qVal)}"
+                                qId == PolicyQualifierId.id_qt_unotice && qVal != null -> {
+                                    val notice = runCatching { UserNotice.getInstance(qVal).explicitText?.string }.getOrNull()
+                                    notice?.let { "  Notice: $it" }
+                                }
+                                else -> null
+                            }
+                        }
+                        if (qualLines.isEmpty()) header else "$header\n${qualLines.joinToString("\n")}"
+                    }
+                }.ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.certificatePolicies.id, ext.isCritical, "Certificate Policies", value))
+        }
+
+        // Name Constraints (2.5.29.30)
+        extensions.getExtension(Extension.nameConstraints)?.let { ext ->
+            val value = runCatching {
+                val nc = NameConstraints.getInstance(ext.parsedValue)
+                buildList {
+                    nc.permittedSubtrees?.takeIf { it.isNotEmpty() }?.let { list ->
+                        add("Permitted:\n" + formatSubtrees(list))
+                    }
+                    nc.excludedSubtrees?.takeIf { it.isNotEmpty() }?.let { list ->
+                        add("Excluded:\n" + formatSubtrees(list))
+                    }
+                }.joinToString("\n").ifEmpty { "None" }
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(Extension.nameConstraints.id, ext.isCritical, "Name Constraints", value))
+        }
+
+        // Microsoft Certificate Template Name v1 (1.3.6.1.4.1.311.20.2)
+        extensions.getExtension(ASN1ObjectIdentifier(OID_MS_TEMPLATE_V1))?.let { ext ->
+            val value = runCatching {
+                asn1LeafString(ext.parsedValue)
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(OID_MS_TEMPLATE_V1, ext.isCritical, "MS Certificate Template (v1)", value))
+        }
+
+        // Microsoft Certificate Template Info v2 (1.3.6.1.4.1.311.21.7)
+        extensions.getExtension(ASN1ObjectIdentifier(OID_MS_TEMPLATE_V2))?.let { ext ->
+            val value = runCatching {
+                val seq = ASN1Sequence.getInstance(ext.parsedValue)
+                val templateOid = ASN1ObjectIdentifier.getInstance(seq.getObjectAt(0)).id
+                val major = if (seq.size() > 1) ASN1Integer.getInstance(seq.getObjectAt(1)).value else null
+                val minor = if (seq.size() > 2) ASN1Integer.getInstance(seq.getObjectAt(2)).value else null
+                buildString {
+                    append("Template OID: $templateOid")
+                    if (major != null) append("\nMajor Version: $major")
+                    if (minor != null) append(", Minor Version: $minor")
                 }
-            } catch (e: Exception) {
-                "Parse error: ${e.message}"
-            }
-            result.add(StandardExtensionEntry(
-                oid = Extension.authorityKeyIdentifier.toString(),
-                critical = akiExt.isCritical,
-                label = "Authority Key Identifier",
-                value = id
-            ))
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(OID_MS_TEMPLATE_V2, ext.isCritical, "MS Certificate Template (v2)", value))
+        }
+
+        // Microsoft NTDS CA Security Extension / ObjectSID (1.3.6.1.4.1.311.25.2)
+        extensions.getExtension(ASN1ObjectIdentifier(OID_MS_NTDS_CA_SECURITY))?.let { ext ->
+            val value = runCatching {
+                decodeMsNtdsSecurityExtension(ext.parsedValue)
+            }.getOrElse { "Parse error: ${it.message}" }
+
+            result.add(StandardExtensionEntry(OID_MS_NTDS_CA_SECURITY, ext.isCritical, "MS NTDS CA Security (AD ObjectSID)", value))
         }
 
         return result
     }
 
-    /**
-     * Extract raw bytes from an Extension, unwrapping the OCTET STRING wrapper.
-     * Extension.value is private, so we use getExtensionValue() helper.
-     */
-    private fun getExtensionValueBytes(ext: Extension): ByteArray {
-        val valueField = Extension::class.java.getDeclaredField("value")
-        valueField.isAccessible = true
-        val valueObj = valueField.get(ext) as org.bouncycastle.asn1.ASN1OctetString
-        return valueObj.octets
+    private fun decodeMsNtdsSecurityExtension(parsedValue: ASN1Encodable): String {
+        val outer = ASN1Sequence.getInstance(parsedValue)
+        val lines = mutableListOf<String>()
+        for (i in 0 until outer.size()) {
+            val tagged = outer.getObjectAt(i).toASN1Primitive()
+            val innerSeq = if (tagged is ASN1TaggedObject) {
+                ASN1Sequence.getInstance(tagged.baseObject)
+            } else {
+                ASN1Sequence.getInstance(tagged)
+            }
+            val oid = ASN1ObjectIdentifier.getInstance(innerSeq.getObjectAt(0)).id
+            val valObj = if (innerSeq.size() > 1) {
+                val second = innerSeq.getObjectAt(1).toASN1Primitive()
+                if (second is ASN1TaggedObject) second.baseObject else second
+            } else {
+                null
+            }
+            val decoded = if (oid == OID_MS_NTDS_OBJECT_SID && valObj is ASN1OctetString) {
+                val bytes = valObj.octets
+                if (bytes.all { it in 0x20..0x7E }) {
+                    bytes.decodeToString()
+                } else {
+                    decodeWindowsSidBytes(bytes) ?: formatColonHex(bytes)
+                }
+            } else if (valObj != null) {
+                asn1ToString(valObj, 0, 0)
+            } else {
+                ""
+            }
+            val label = OidRegistry.getLabel(oid)
+            lines.add("$label: $decoded")
+        }
+        return lines.joinToString("\n").ifEmpty { asn1ToString(parsedValue, 0, 0) }
     }
 
-    private fun getExtensionValue(ext: org.bouncycastle.asn1.x509.Extension): ByteArray {
-        return getExtensionValueBytes(ext)
+    private fun decodeWindowsSidBytes(bytes: ByteArray): String? {
+        if (bytes.size < 8) return null
+        val revision = bytes[0].toInt() and 0xFF
+        val subAuthCount = bytes[1].toInt() and 0xFF
+        if (bytes.size < 8 + subAuthCount * 4) return null
+        var authority = 0L
+        for (i in 2..7) {
+            authority = (authority shl 8) or (bytes[i].toLong() and 0xFFL)
+        }
+        val sb = StringBuilder("S-$revision-$authority")
+        val buf = ByteBuffer.wrap(bytes, 8, subAuthCount * 4).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(subAuthCount) {
+            val subAuth = buf.int.toLong() and 0xFFFFFFFFL
+            sb.append('-').append(subAuth)
+        }
+        return sb.toString()
     }
 
-    private fun keyPurposeIdLabel(purposeId: KeyPurposeId): String {
-        return when (purposeId) {
-            KeyPurposeId.id_kp_serverAuth -> "TLS Web Server Authentication"
-            KeyPurposeId.id_kp_clientAuth -> "TLS Web Client Authentication"
-            KeyPurposeId.id_kp_codeSigning -> "Code Signing"
-            KeyPurposeId.id_kp_emailProtection -> "E-mail Protection"
-            KeyPurposeId.id_kp_ipsecEndSystem -> "IPSec End System"
-            KeyPurposeId.id_kp_ipsecTunnel -> "IPSec Tunnel"
-            KeyPurposeId.id_kp_ipsecUser -> "IPSec User"
-            KeyPurposeId.id_kp_timeStamping -> "Time Stamping"
-            KeyPurposeId.id_kp_OCSPSigning -> "OCSP Signing"
-            KeyPurposeId.id_kp_dvcs -> "DVCs"
-            else -> purposeId.id
+    private fun formatSubtrees(subtrees: Array<GeneralSubtree>): String {
+        return subtrees.joinToString("\n") { st ->
+            val decoded = decodeGeneralName(st.base)
+            "  ${decoded.typeLabel}: ${decoded.value}"
         }
     }
 
-    // ── All extensions (including custom OIDs) ─────────────────────────
+    private fun extractSkiHex(extensions: Extensions?): String? {
+        val ext = extensions?.getExtension(Extension.subjectKeyIdentifier) ?: return null
+        return runCatching {
+            val ski = SubjectKeyIdentifier.getInstance(ext.parsedValue)
+            formatColonHex(ski.keyIdentifier)
+        }.getOrNull()
+    }
+
+    private fun extractAkiKeyIdHex(extensions: Extensions?): String? {
+        val ext = extensions?.getExtension(Extension.authorityKeyIdentifier) ?: return null
+        return runCatching {
+            val aki = AuthorityKeyIdentifier.getInstance(ext.parsedValue)
+            aki.keyIdentifier?.takeIf { it.isNotEmpty() }?.let { formatColonHex(it) }
+        }.getOrNull()
+    }
+
+    // ── All Extensions (Standard + MDM + Private Company OIDs) ────────
 
     private fun parseAllExtensions(extensions: Extensions?): List<ExtensionEntry> {
         if (extensions == null) return emptyList()
-
         val result = mutableListOf<ExtensionEntry>()
 
-        // Iterate over all extension OIDs
-        val oidSet = extensions.extensionOIDs
-        for (oid in oidSet) {
-            val ext = extensions.getExtension(oid)
-            if (ext == null) continue
-
+        for (oid in extensions.extensionOIDs) {
+            val ext = extensions.getExtension(oid) ?: continue
             val oidStr = oid.id
-            val critical = ext.isCritical
-            val valueBytes = getExtensionValueBytes(ext)
+            val info = OidRegistry.resolve(oidStr)
+            val valueBytes = ext.extnValue.octets
 
-            // Try to unwrap OCTET STRING and parse inner ASN.1
-            val decodedValue = try {
-                val primitive = ASN1Primitive.fromByteArray(valueBytes) as ASN1Object
-                asn1ToString(primitive, 0)
-            } catch (_: Exception) {
-                null
+            val decodedValue = runCatching {
+                val primitive = ASN1Primitive.fromByteArray(valueBytes)
+                asn1ToString(primitive, indent = 0, depth = 0)
+            }.getOrElse {
+                tryPrintableUtf8(valueBytes)?.let { text -> "Raw UTF-8: \"$text\"" }
+                    ?: "Raw binary (${valueBytes.size} bytes — not valid DER ASN.1)"
             }
 
-            // Hex fallback (first 64 chars)
-            val hexDump = Hex.toHexString(valueBytes).take(64) +
-                if (valueBytes.size > 32) "..." else ""
+            val fullHex = Hex.toHexString(valueBytes).uppercase()
 
-            result.add(ExtensionEntry(
-                oid = oidStr,
-                critical = critical,
-                decodedValue = decodedValue ?: "Could not decode ASN.1 structure",
-                hexFallback = hexDump
-            ))
+            result.add(
+                ExtensionEntry(
+                    oid = oidStr,
+                    label = info.label,
+                    critical = ext.isCritical,
+                    isPrivateEnterprise = info.isPrivateEnterprise,
+                    enterprisePen = info.enterprisePen,
+                    decodedValue = decodedValue,
+                    fullHex = fullHex,
+                )
+            )
         }
 
         return result
     }
 
+    // ── Hardened Recursive ASN.1 Formatter ────────────────────────────
+
     /**
-     * Recursively convert an ASN.1 object to a human-readable string.
+     * Recursively render an ASN.1 structure into human-readable text with bounded recursion,
+     * inline OID resolution, string type tags, and smart OCTET STRING / IMPLICIT tag inspection.
      */
-    private fun asn1ToString(obj: ASN1Object, indent: Int): String {
-        val prefix = "    ".repeat(indent)
+    internal fun asn1ToString(encodable: ASN1Encodable, indent: Int, depth: Int): String {
+        if (depth >= MAX_ASN1_DEPTH) {
+            return "... (max ASN.1 depth $MAX_ASN1_DEPTH reached)"
+        }
+        val prefix = "  ".repeat(indent)
+        val obj = encodable.toASN1Primitive()
 
         return when (obj) {
             is ASN1Sequence -> {
-                val sb = StringBuilder()
-                sb.append("SEQUENCE {\n")
+                if (obj.size() == 0) return "SEQUENCE {}"
+                val sb = StringBuilder("SEQUENCE {\n")
                 for (i in 0 until obj.size()) {
-                    val element = obj.getObjectAt(i) as ASN1Object
-                    sb.append(prefix).append("   [$i]: ${asn1ToString(element, indent + 1)}\n")
+                    val element = obj.getObjectAt(i)
+                    sb.append(prefix)
+                        .append("  [$i]: ")
+                        .append(asn1ToString(element, indent + 1, depth + 1))
+                        .append('\n')
                 }
-                sb.append(prefix).append("}")
+                sb.append(prefix).append('}')
                 sb.toString()
             }
             is ASN1Set -> {
-                val sb = StringBuilder()
-                sb.append("SET {\n")
+                if (obj.size() == 0) return "SET {}"
+                val sb = StringBuilder("SET {\n")
                 for (i in 0 until obj.size()) {
-                    val element = obj.getObjectAt(i) as ASN1Object
-                    sb.append(prefix).append("   [$i]: ${asn1ToString(element, indent + 1)}\n")
+                    val element = obj.getObjectAt(i)
+                    sb.append(prefix)
+                        .append("  [$i]: ")
+                        .append(asn1ToString(element, indent + 1, depth + 1))
+                        .append('\n')
                 }
-                sb.append(prefix).append("}")
+                sb.append(prefix).append('}')
                 sb.toString()
             }
             is ASN1TaggedObject -> {
-                val tagStr = if (obj.isExplicit) "EXPLICIT" else "IMPLICIT"
-                val tagNum = obj.tagNo
-                val objContent = obj.getBaseObject() as ASN1Object
-                "$tagStr[$tagNum]: ${asn1ToString(objContent, indent)}"
+                val tagMode = if (obj.isExplicit) "EXPLICIT" else "IMPLICIT"
+                val base = obj.baseObject
+                val rendered = if (!obj.isExplicit && base is ASN1OctetString) {
+                    formatOctetString(base.octets, indent, depth + 1)
+                } else {
+                    asn1ToString(base, indent, depth + 1)
+                }
+                "$tagMode[${obj.tagNo}]: $rendered"
+            }
+            is ASN1ObjectIdentifier -> {
+                val oid = obj.id
+                val label = OidRegistry.getLabel(oid)
+                if (label != oid) "OID $oid ($label)" else "OID $oid"
             }
             is ASN1String -> {
-                obj.string
+                val typeName = obj.javaClass.simpleName.removePrefix("DER").removePrefix("DL")
+                "$typeName: \"${obj.string}\""
             }
             is ASN1Integer -> {
-                obj.value.toString()
+                val big = obj.value
+                if (big.bitLength() > 64) {
+                    "INTEGER ${big.toString(16).uppercase()} (hex)"
+                } else {
+                    "INTEGER $big"
+                }
             }
-            else -> {
-                obj.toString()
+            is ASN1Enumerated -> "ENUMERATED ${obj.value}"
+            is ASN1Boolean -> "BOOLEAN ${obj.isTrue}"
+            is ASN1UTCTime -> runCatching {
+                "UTCTime ${ISO_UTC_FORMATTER.format(obj.date.toInstant())}"
+            }.getOrElse { "UTCTime ${obj.time}" }
+            is ASN1GeneralizedTime -> runCatching {
+                "GeneralizedTime ${ISO_UTC_FORMATTER.format(obj.date.toInstant())}"
+            }.getOrElse { "GeneralizedTime ${obj.time}" }
+            is ASN1BitString -> {
+                val bytes = obj.bytes
+                "BIT STRING (${bytes.size * 8 - obj.padBits} bits): ${formatColonHex(bytes)}"
             }
+            is ASN1OctetString -> formatOctetString(obj.octets, indent, depth + 1)
+            is ASN1Null -> "NULL"
+            else -> obj.toString()
         }
     }
 
-    /**
-     * Get the human-readable label for an OID, falling back to the OID itself.
-     */
-    fun getOidLabel(oid: String): String {
-        return OID_LABELS[oid] ?: oid
+    private fun formatOctetString(bytes: ByteArray, indent: Int, nextDepth: Int): String {
+        if (bytes.isEmpty()) return "OCTET STRING (empty)"
+
+        // 1. Check if the bytes are clean printable ASCII / UTF-8 text (e.g. URLs, private string attributes)
+        tryPrintableUtf8(bytes)?.let { text ->
+            return "\"$text\" (${bytes.size}B)"
+        }
+
+        // 2. Check if the OCTET STRING encapsulates a nested DER ASN.1 structure (common in private extensions)
+        if (nextDepth < MAX_ASN1_DEPTH && bytes.size >= 2) {
+            val nested = runCatching {
+                val parsed = ASN1Primitive.fromByteArray(bytes)
+                if (parsed.encoded.contentEquals(bytes) && (parsed is ASN1Sequence || parsed is ASN1Set || parsed is ASN1String || parsed is ASN1ObjectIdentifier)) {
+                    asn1ToString(parsed, indent, nextDepth)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (nested != null) {
+                return "OCTET STRING -> $nested"
+            }
+        }
+
+        // 3. Fallback to colon-separated hex
+        return "OCTET STRING (${bytes.size}B): ${formatColonHex(bytes)}"
     }
 
-    private fun X509Certificate.toPEM(): String {
-        val base64 = org.bouncycastle.util.encoders.Base64.toBase64String(this.encoded)
-        val sb = java.lang.StringBuilder()
-        sb.append("-----BEGIN CERTIFICATE-----\n")
+    private fun tryPrintableUtf8(bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return null
+        val text = runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull() ?: return null
+        if (text.isBlank()) return null
+        val printable = text.all { ch ->
+            ch == '\n' || ch == '\r' || ch == '\t' || (!Character.isISOControl(ch) && ch.code >= 0x20)
+        }
+        return if (printable) text else null
+    }
+
+    private fun asn1LeafString(encodable: ASN1Encodable): String {
+        val prim = encodable.toASN1Primitive()
+        return when (prim) {
+            is ASN1String -> prim.string
+            is ASN1OctetString -> tryPrintableUtf8(prim.octets) ?: formatColonHex(prim.octets)
+            else -> asn1ToString(prim, 0, 0)
+        }
+    }
+
+    private fun digestHex(algorithm: String, bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance(algorithm).digest(bytes)
+        return formatColonHex(digest)
+    }
+
+    private fun formatColonHex(bytes: ByteArray): String =
+        bytes.joinToString(":") { "%02X".format(it) }
+
+    private fun toPem(encoded: ByteArray): String {
+        val base64 = Base64.toBase64String(encoded)
+        val sb = StringBuilder("-----BEGIN CERTIFICATE-----\n")
         var i = 0
         while (i < base64.length) {
             val end = minOf(i + 64, base64.length)
-            sb.append(base64.substring(i, end)).append("\n")
+            sb.append(base64, i, end).append('\n')
             i += 64
         }
         sb.append("-----END CERTIFICATE-----")

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Certificate Viewer</string>
+
+    <!-- Managed App Configuration (EMM / MDM) -->
+    <string name="restriction_aliases_title">Preconfigured Certificate Aliases</string>
+    <string name="restriction_aliases_desc">Comma-separated KeyChain aliases pushed by MDM for quick inspection.</string>
+    <string name="restriction_host_title">Default Host Hint</string>
+    <string name="restriction_host_desc">Optional hostname passed to KeyChain.choosePrivateKeyAlias to match MDM selection rules.</string>
+    <string name="restriction_port_title">Default Port Hint</string>
+    <string name="restriction_port_desc">Optional port passed to KeyChain.choosePrivateKeyAlias (-1 for unset).</string>
+
+    <!-- Top bar & actions -->
+    <string name="action_select_keychain_cert">Select App / VPN Certificate</string>
+    <string name="action_browse_trusted_cas">Browse Trusted CAs</string>
+    <string name="action_expand_all">Expand all sections</string>
+    <string name="action_collapse_all">Collapse all sections</string>
+    <string name="action_clear_selection">Return to home</string>
+    <string name="action_retry_select">Select Certificate</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="action_copy_field">Copy %1$s</string>
+    <string name="action_show_more">Show full value</string>
+    <string name="action_show_less">Show less</string>
+    <string name="action_expand_section">Expand %1$s</string>
+    <string name="action_collapse_section">Collapse %1$s</string>
+    <string name="action_close">Close</string>
+
+    <!-- Profile / Container badges -->
+    <string name="profile_personal">Personal Profile</string>
+    <string name="profile_work_container">Work Profile (Managed)</string>
+    <string name="profile_device_owner">Fully Managed Device</string>
+    <string name="profile_switch_fallback">Switch Profile</string>
+    <string name="profile_work_hint">A Work Profile exists on this device. Install or open the Work Profile copy of Certificate Viewer (with briefcase badge) to inspect corporate container certificates.</string>
+    <string name="profile_disallow_credentials_hint">MDM policy restricts manual credential installation in this profile. Certificates must be provisioned by your EMM/MDM.</string>
+
+    <!-- Idle / Home screen -->
+    <string name="home_subtitle">Inspect installed X.509 certificates, chains, and extended / private enterprise OIDs offline.</string>
+    <string name="home_mdm_aliases_header">MDM Preconfigured Aliases</string>
+    <string name="home_advanced_options">Advanced / MDM Query Options</string>
+    <string name="home_alias_input_label">Certificate Alias (direct fetch or picker hint)</string>
+    <string name="home_host_input_label">Host / URI hint (optional)</string>
+    <string name="home_port_input_label">Port (optional)</string>
+    <string name="home_fetch_alias_direct">Fetch Alias Directly</string>
+    <string name="home_open_picker_with_hints">Open Picker with Hints</string>
+    <string name="home_container_note">Note: Android isolates Personal, Work Profile (COPE), and Wi-Fi-only keystores. This tool reads installed App/VPN credentials and Trusted CAs in the active profile.</string>
+
+    <!-- Loading & Error -->
+    <string name="loading_certificate">Loading and decoding certificate…</string>
+    <string name="error_title">Unable to Load Certificate</string>
+    <string name="copied_to_clipboard">%1$s copied to clipboard</string>
+    <string name="copy_failed">Failed to copy: %1$s</string>
+
+    <!-- Detail screen & sections -->
+    <string name="search_oids_placeholder">Filter by OID, extension name, or value…</string>
+    <string name="section_identity">Identity &amp; Subject Attributes</string>
+    <string name="section_validity">Validity &amp; Chain Status</string>
+    <string name="section_cryptography">Cryptography &amp; Raw Formats</string>
+    <string name="section_standard_extensions">Decoded Standard Extensions</string>
+    <string name="section_all_extensions">All Extensions &amp; OIDs (%1$d)</string>
+    <string name="no_matching_fields">No attributes or extensions match \"%1$s\".</string>
+
+    <!-- Badges & status -->
+    <string name="badge_valid">Valid</string>
+    <string name="badge_expiring_soon">Expiring Soon</string>
+    <string name="badge_expired">Expired</string>
+    <string name="badge_not_yet_valid">Not Yet Valid</string>
+    <string name="badge_critical">Critical</string>
+    <string name="badge_private_oid">Private OID (PEN #%1$s)</string>
+    <string name="badge_self_signed">Self-Signed (Verified)</string>
+    <string name="badge_self_issued">Self-Issued (Not Self-Verified)</string>
+    <string name="source_keychain">KeyChain Credential</string>
+    <string name="source_ca_user">User / MDM Trusted CA</string>
+    <string name="source_ca_system">System Trusted CA</string>
+    <string name="chain_link_verified">SKI ↔ Issuer AKI linked</string>
+    <string name="chain_link_mismatch">Issuer AKI does not match parent SKI</string>
+
+    <!-- Trusted CAs bottom sheet -->
+    <string name="ca_sheet_title">Installed Trusted CAs</string>
+    <string name="ca_tab_user">User / MDM (%1$d)</string>
+    <string name="ca_tab_system">System (%1$d)</string>
+    <string name="ca_search_placeholder">Search CA by name, org, or issuer…</string>
+    <string name="ca_loading">Loading installed CA certificates…</string>
+    <string name="ca_empty_user">No User or MDM CA certificates installed in this profile.</string>
+    <string name="ca_empty_system">No System CA certificates found.</string>
+    <string name="ca_empty_search">No matching CA certificates.</string>
+    <string name="ca_load_error">Failed to read AndroidCAStore: %1$s</string>
+</resources>
