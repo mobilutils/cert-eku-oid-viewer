@@ -23,5 +23,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "certificate-viewer-poc"
+rootProject.name = "cert-eku-oid-viewer"
 include(":app")
