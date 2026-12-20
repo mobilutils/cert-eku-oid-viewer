@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "io.github.mobilutils.certificate_viewer_ext_attr_oids"
+    namespace = "io.github.mobilutils.cert_eku_oid_viewer"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.mobilutils.certificate_viewer_ext_attr_oids"
+        applicationId = "io.github.mobilutils.cert_eku_oid_viewer"
         minSdk = 28
         targetSdk = 35
         versionCode = 4

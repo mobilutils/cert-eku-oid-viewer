@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme
+package io.github.mobilutils.cert_eku_oid_viewer.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

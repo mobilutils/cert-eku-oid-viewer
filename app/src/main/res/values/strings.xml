@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Certificate Viewer</string>
+    <string name="app_name">Certificate EKU &amp; OID Viewer</string>
 
     <!-- Managed App Configuration (EMM / MDM) -->
     <string name="restriction_aliases_title">Preconfigured Certificate Aliases</string>
@@ -34,7 +34,7 @@
     <string name="profile_work_container">Work Profile (Managed)</string>
     <string name="profile_device_owner">Fully Managed Device</string>
     <string name="profile_switch_fallback">Switch Profile</string>
-    <string name="profile_work_hint">A Work Profile exists on this device. Install or open the Work Profile copy of Certificate Viewer (with briefcase badge) to inspect corporate container certificates.</string>
+    <string name="profile_work_hint">A Work Profile exists on this device. Install or open the Work Profile copy of Certificate EKU &amp; OID Viewer (with briefcase badge) to inspect corporate container certificates.</string>
     <string name="profile_disallow_credentials_hint">MDM policy restricts manual credential installation in this profile. Certificates must be provisioned by your EMM/MDM.</string>
 
     <!-- Idle / Home screen -->

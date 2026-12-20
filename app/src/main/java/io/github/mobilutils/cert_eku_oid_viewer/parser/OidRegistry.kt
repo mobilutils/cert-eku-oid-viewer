@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
+package io.github.mobilutils.cert_eku_oid_viewer.parser
 
 /**
  * Resolved metadata for an ASN.1 Object Identifier (OID).

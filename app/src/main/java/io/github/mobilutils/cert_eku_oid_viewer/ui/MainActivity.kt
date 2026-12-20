@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.ui
+package io.github.mobilutils.cert_eku_oid_viewer.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -22,8 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.CertificateViewerTheme
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel.CertViewModel
+import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.CertificateViewerTheme
+import io.github.mobilutils.cert_eku_oid_viewer.viewmodel.CertViewModel
 
 /**
  * Optional query parameters forwarded to [KeyChain.choosePrivateKeyAlias] to match corporate

@@ -1,8 +1,8 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
+package io.github.mobilutils.cert_eku_oid_viewer.parser
 
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ChainRole
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
+import io.github.mobilutils.cert_eku_oid_viewer.model.CertificateSource
+import io.github.mobilutils.cert_eku_oid_viewer.model.ChainRole
+import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
 import org.bouncycastle.asn1.ASN1EncodableVector
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
