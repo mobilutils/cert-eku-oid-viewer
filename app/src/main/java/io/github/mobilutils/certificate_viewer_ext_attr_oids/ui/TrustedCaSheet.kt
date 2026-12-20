@@ -22,9 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +44,7 @@ import io.github.mobilutils.certificate_viewer_ext_attr_oids.R
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.TrustedCaSummary
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.LocalSemanticColors
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.MonoMicro
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel.CaSheetState
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -186,32 +184,12 @@ fun TrustedCaBottomSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        placeholder = {
-                            Text(text = stringResource(R.string.ca_search_placeholder))
-                        },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null,
-                            )
-                        },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = stringResource(R.string.action_clear_search),
-                                    )
-                                }
-                            }
-                        },
+                    CompactSearchField(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = stringResource(R.string.ca_search_placeholder),
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -306,8 +284,8 @@ private fun TrustedCaListItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(vertical = 9.dp, horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -322,17 +300,11 @@ private fun TrustedCaListItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Surface(
-                color = badgeBg,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = badgeFg,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
+            StatusPill(
+                text = badgeText,
+                containerColor = badgeBg,
+                contentColor = badgeFg,
+            )
         }
 
         summary.organization?.let { org ->
@@ -348,6 +320,7 @@ private fun TrustedCaListItem(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "Expires: ${CA_EXPIRY_FORMATTER.format(summary.notAfter)}",
@@ -357,8 +330,7 @@ private fun TrustedCaListItem(
             if (summary.sha256Short.isNotEmpty()) {
                 Text(
                     text = "${summary.sha256Short}…",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = MonoMicro,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

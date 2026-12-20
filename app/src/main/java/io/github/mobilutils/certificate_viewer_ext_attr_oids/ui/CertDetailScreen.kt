@@ -10,8 +10,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,13 +31,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -44,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -52,13 +55,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,10 +68,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +94,8 @@ import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.StandardExten
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.parser.CertParser
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.LocalSemanticColors
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.MonoBody
+import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.MonoMicro
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel.CertViewModel
 import io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel.CertViewState
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +104,16 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+private const val SEC_IDENTITY = "identity"
+private const val SEC_VALIDITY = "validity"
+private const val SEC_CRYPTO = "crypto"
+private const val SEC_STD_EXT = "std_ext"
+private const val SEC_ALL_EXT = "all_ext"
+private const val SEC_RAW = "raw"
+
+private const val PEN_FILTER_TOKEN = "PEN #"
 
 private val UTC_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC)
@@ -123,9 +139,35 @@ fun CertDetailScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
-    var expandAllEpoch by rememberSaveable { mutableIntStateOf(0) }
-    var expandAllTarget by rememberSaveable { mutableStateOf(true) }
+    val successState = state as? CertViewState.Success
+    val chainKey = successState?.chain?.firstOrNull()?.let {
+        "${it.source}:${it.alias.orEmpty()}:${it.sha256Fingerprint}"
+    }.orEmpty()
+
+    // Bundle-saveable list of expanded section IDs; preserved across chain switches & rotation,
+    // and automatically reset to Identity-only when loading a different certificate chain.
+    var expandedSections by rememberSaveable(chainKey) {
+        mutableStateOf(listOf(SEC_IDENTITY))
+    }
+
+    val activeSections = remember(successState?.selectedCert) {
+        val cert = successState?.selectedCert
+        if (cert == null) {
+            emptyList()
+        } else {
+            buildList {
+                add(SEC_IDENTITY)
+                add(SEC_VALIDITY)
+                add(SEC_CRYPTO)
+                if (cert.standardExtensions.isNotEmpty()) add(SEC_STD_EXT)
+                if (cert.allExtensions.isNotEmpty()) add(SEC_ALL_EXT)
+                add(SEC_RAW)
+            }
+        }
+    }
+    val allExpanded = activeSections.isNotEmpty() && activeSections.all { it in expandedSections }
 
     LaunchedEffect(infoMessage) {
         val msg = infoMessage ?: return@LaunchedEffect
@@ -141,6 +183,7 @@ fun CertDetailScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
                 title = {
@@ -162,7 +205,7 @@ fun CertDetailScreen(
                             Text(
                                 text = subLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
                         }
@@ -182,16 +225,15 @@ fun CertDetailScreen(
                     if (state is CertViewState.Success) {
                         IconButton(
                             onClick = {
-                                expandAllTarget = !expandAllTarget
-                                expandAllEpoch += 1
+                                expandedSections = if (allExpanded) emptyList() else activeSections
                             },
                         ) {
                             Icon(
                                 painter = painterResource(
-                                    if (expandAllTarget) R.drawable.ic_unfold_less else R.drawable.ic_unfold_more
+                                    if (allExpanded) R.drawable.ic_unfold_less else R.drawable.ic_unfold_more
                                 ),
                                 contentDescription = stringResource(
-                                    if (expandAllTarget) R.string.action_collapse_all else R.string.action_expand_all
+                                    if (allExpanded) R.string.action_collapse_all else R.string.action_expand_all
                                 ),
                             )
                         }
@@ -210,11 +252,13 @@ fun CertDetailScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
+                scrollBehavior = scrollBehavior,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -251,9 +295,16 @@ fun CertDetailScreen(
                     is CertViewState.Success -> CertificateDetailView(
                         chain = currentState.chain,
                         selectedIndex = currentState.selectedIndex,
+                        chainKey = chainKey,
+                        expandedSections = expandedSections,
+                        onToggleSection = { key ->
+                            expandedSections = if (key in expandedSections) {
+                                expandedSections - key
+                            } else {
+                                expandedSections + key
+                            }
+                        },
                         onSelectChainIndex = { viewModel.selectChainIndex(it) },
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
                         onCopy = { label, value ->
                             copyTextToClipboard(context, label, value, snackbarHostState, scope)
                         },
@@ -306,29 +357,27 @@ private fun IdleView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Profile / Container context card (common phone, COPE, Work Profile, COBO)
         ProfileContextBanner(
             profileState = profileState,
             onSwitchProfile = onSwitchProfile,
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(2.dp))
 
         Icon(
             painter = painterResource(R.drawable.ic_shield),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(56.dp),
+            modifier = Modifier.size(40.dp),
         )
 
         Text(
             text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
         )
 
         Text(
@@ -337,10 +386,9 @@ private fun IdleView(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // Primary actions: Installed KeyChain credentials + Installed Trusted CAs
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
                 onClick = { onSelectKeyChainCert(defaultHints) },
@@ -369,18 +417,18 @@ private fun IdleView(
             }
         }
 
-        // MDM Managed App Configuration quick-select alias chips (when pushed by EMM)
         if (profileState.managedConfig.preconfiguredAliases.isNotEmpty()) {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.home_mdm_aliases_header),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    MicroLabel(text = stringResource(R.string.home_mdm_aliases_header))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -388,7 +436,7 @@ private fun IdleView(
                         profileState.managedConfig.preconfiguredAliases.forEach { alias ->
                             AssistChip(
                                 onClick = { onFetchAliasDirect(alias) },
-                                label = { Text(alias, fontFamily = FontFamily.Monospace) },
+                                label = { Text(alias, style = MonoBody) },
                                 leadingIcon = {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_key),
@@ -403,8 +451,10 @@ private fun IdleView(
             }
         }
 
-        // Expandable Advanced / MDM Query Options (Direct Alias Fetch + Host/Port/KeyType hints)
-        OutlinedCard(
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = tween(250)),
@@ -414,14 +464,14 @@ private fun IdleView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { showAdvanced = !showAdvanced }
-                        .padding(14.dp),
+                        .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_tune),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -436,8 +486,9 @@ private fun IdleView(
                     Icon(
                         painter = painterResource(R.drawable.ic_expand_more),
                         contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(18.dp)
                             .rotate(rotation),
                     )
                 }
@@ -446,8 +497,8 @@ private fun IdleView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedTextField(
                             value = aliasInput,
@@ -536,17 +587,16 @@ private fun IdleView(
             }
         }
 
-        // Enterprise / Android container isolation helper note
         Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
                 text = stringResource(R.string.home_container_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(10.dp),
             )
         }
     }
@@ -557,6 +607,9 @@ private fun ProfileContextBanner(
     profileState: EnterpriseProfileState,
     onSwitchProfile: (android.os.UserHandle) -> Unit,
 ) {
+    val isNeutral = profileState.mode == ProfileMode.PERSONAL_WITH_WORK_PROFILE ||
+        profileState.mode == ProfileMode.UNENROLLED
+
     val (label, iconRes, containerColor, contentColor) = when (profileState.mode) {
         ProfileMode.WORK_PROFILE_CONTAINER -> Quad(
             stringResource(R.string.profile_work_container),
@@ -573,20 +626,22 @@ private fun ProfileContextBanner(
         ProfileMode.PERSONAL_WITH_WORK_PROFILE, ProfileMode.UNENROLLED -> Quad(
             stringResource(R.string.profile_personal),
             R.drawable.ic_person,
-            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.surfaceContainerLow,
             MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(10.dp),
+        border = if (isNeutral) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -661,11 +716,11 @@ private fun LoadingView() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        CircularProgressIndicator()
-        Spacer(modifier = Modifier.height(16.dp))
+        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
+        Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.loading_certificate),
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -682,13 +737,13 @@ private fun ErrorView(
             .fillMaxSize()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_error),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(40.dp),
         )
         Text(
             text = stringResource(R.string.error_title),
@@ -699,7 +754,7 @@ private fun ErrorView(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Button(
             onClick = onSelectCertificate,
             modifier = Modifier.fillMaxWidth(),
@@ -729,13 +784,27 @@ private fun ErrorView(
 
 // ── Certificate Detail View ───────────────────────────────────────────────
 
+private data class SearchableFieldRow(
+    val label: String,
+    val value: String,
+    val mono: Boolean = true,
+    val valueColor: Color = Color.Unspecified,
+    val copyLabel: String? = null,
+) {
+    fun matches(query: String): Boolean =
+        query.isEmpty() ||
+            label.contains(query, ignoreCase = true) ||
+            value.contains(query, ignoreCase = true)
+}
+
 @Composable
 private fun CertificateDetailView(
     chain: List<ParsedCertificate>,
     selectedIndex: Int,
+    chainKey: String,
+    expandedSections: List<String>,
+    onToggleSection: (String) -> Unit,
     onSelectChainIndex: (Int) -> Unit,
-    expandAllEpoch: Int,
-    expandAllTarget: Boolean,
     onCopy: (label: String, value: String) -> Unit,
 ) {
     val parsed = chain[selectedIndex.coerceIn(chain.indices)]
@@ -744,16 +813,36 @@ private fun CertificateDetailView(
         if (parentCert != null) CertParser.isChainLinkMatched(parsed, parentCert) else null
     }
 
-    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable(chainKey) { mutableStateOf("") }
     val trimmedQuery = searchQuery.trim()
+    val isPenFilterActive = trimmedQuery.equals(PEN_FILTER_TOKEN, ignoreCase = true)
 
+    var collapsedDuringSearch by remember(trimmedQuery) { mutableStateOf(emptyList<String>()) }
+
+    fun isSectionExpanded(key: String): Boolean =
+        if (trimmedQuery.isNotEmpty()) key !in collapsedDuringSearch else key in expandedSections
+
+    fun handleSectionToggle(key: String) {
+        if (trimmedQuery.isNotEmpty()) {
+            collapsedDuringSearch = if (key in collapsedDuringSearch) {
+                collapsedDuringSearch - key
+            } else {
+                collapsedDuringSearch + key
+            }
+        } else {
+            onToggleSection(key)
+        }
+    }
+
+    // ── Global search filtering across Identity, Validity, Crypto, Standard & All Extensions ──
     val filteredSubjectAttrs = remember(parsed.subjectAttributes, trimmedQuery) {
         if (trimmedQuery.isEmpty()) parsed.subjectAttributes
         else parsed.subjectAttributes.filter { attr ->
             attr.oid.contains(trimmedQuery, ignoreCase = true) ||
                 attr.label.contains(trimmedQuery, ignoreCase = true) ||
                 (attr.shortName?.contains(trimmedQuery, ignoreCase = true) == true) ||
-                attr.value.contains(trimmedQuery, ignoreCase = true)
+                attr.value.contains(trimmedQuery, ignoreCase = true) ||
+                penSearchTag(attr.isPrivateEnterprise, attr.enterprisePen).contains(trimmedQuery, ignoreCase = true)
         }
     }
 
@@ -763,16 +852,131 @@ private fun CertificateDetailView(
             san.typeLabel.contains(trimmedQuery, ignoreCase = true) ||
                 san.value.contains(trimmedQuery, ignoreCase = true) ||
                 (san.oid?.contains(trimmedQuery, ignoreCase = true) == true) ||
-                (san.oidLabel?.contains(trimmedQuery, ignoreCase = true) == true)
+                (san.oidLabel?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                penSearchTag(san.isPrivateEnterprise, san.enterprisePen).contains(trimmedQuery, ignoreCase = true)
         }
     }
+
+    val filteredIans = remember(parsed.issuerAlternativeNames, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) parsed.issuerAlternativeNames
+        else parsed.issuerAlternativeNames.filter { ian ->
+            ian.typeLabel.contains(trimmedQuery, ignoreCase = true) ||
+                ian.value.contains(trimmedQuery, ignoreCase = true) ||
+                (ian.oid?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                (ian.oidLabel?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                penSearchTag(ian.isPrivateEnterprise, ian.enterprisePen).contains(trimmedQuery, ignoreCase = true)
+        }
+    }
+
+    val matchSubjectDn = trimmedQuery.isEmpty() ||
+        "Subject DN (RFC 2253)".contains(trimmedQuery, ignoreCase = true) ||
+        parsed.subject.contains(trimmedQuery, ignoreCase = true)
+    val matchIssuerDn = trimmedQuery.isEmpty() ||
+        "Issuer DN".contains(trimmedQuery, ignoreCase = true) ||
+        parsed.issuer.contains(trimmedQuery, ignoreCase = true)
+    val matchSerialHex = trimmedQuery.isEmpty() ||
+        "Serial Number (Hex)".contains(trimmedQuery, ignoreCase = true) ||
+        parsed.serialNumberHex.contains(trimmedQuery, ignoreCase = true)
+    val matchSerialDec = trimmedQuery.isEmpty() ||
+        "Serial Number (Decimal)".contains(trimmedQuery, ignoreCase = true) ||
+        parsed.serialNumberDecimal.contains(trimmedQuery, ignoreCase = true)
+
+    val showIdentity = trimmedQuery.isEmpty() ||
+        filteredSubjectAttrs.isNotEmpty() ||
+        filteredSans.isNotEmpty() ||
+        filteredIans.isNotEmpty() ||
+        matchSubjectDn ||
+        matchIssuerDn ||
+        matchSerialHex ||
+        matchSerialDec
+
+    val semantic = LocalSemanticColors.current
+    val chainLinkText = chainLinkMatch?.let { matched ->
+        stringResource(if (matched) R.string.chain_link_verified else R.string.chain_link_mismatch)
+    }
+    val (remainingText, remainingColor) = when (parsed.validityStatus) {
+        ValidityStatus.VALID -> "${parsed.daysUntilExpiry} days remaining" to semantic.validText
+        ValidityStatus.EXPIRING_SOON -> {
+            val text = if (parsed.daysUntilExpiry == 0L) "Expires today" else "Expires in ${parsed.daysUntilExpiry} days"
+            text to semantic.warningText
+        }
+        ValidityStatus.EXPIRED -> "Expired ${abs(parsed.daysUntilExpiry)} days ago" to MaterialTheme.colorScheme.error
+        ValidityStatus.NOT_YET_VALID -> "Valid in ${parsed.daysUntilValid} days" to MaterialTheme.colorScheme.error
+    }
+
+    val allValidityRows = remember(parsed, chainLinkText, remainingText, remainingColor) {
+        buildList {
+            add(SearchableFieldRow("Not Before", formatInstantDual(parsed.notBefore), mono = true))
+            add(SearchableFieldRow("Not After", formatInstantDual(parsed.notAfter), mono = true))
+            add(SearchableFieldRow("Status", remainingText, mono = false, valueColor = remainingColor))
+            add(SearchableFieldRow("X.509 Version", "v${parsed.version}", mono = false))
+            add(
+                SearchableFieldRow(
+                    "Chain Position",
+                    "${parsed.chainIndex + 1} of ${parsed.chainLength} (${parsed.chainRole.name.replace('_', ' ')})",
+                    mono = false,
+                )
+            )
+            parsed.alias?.let { alias ->
+                add(SearchableFieldRow("KeyStore Alias", alias, mono = true, copyLabel = "KeyStore Alias"))
+            }
+            chainLinkText?.let { link ->
+                add(SearchableFieldRow("Parent Chain Linkage", link, mono = false))
+            }
+        }
+    }
+    val filteredValidityRows = remember(allValidityRows, trimmedQuery) {
+        allValidityRows.filter { it.matches(trimmedQuery) }
+    }
+    val selfSignedLabel = when {
+        parsed.isSelfSigned -> stringResource(R.string.badge_self_signed)
+        parsed.isSelfIssued -> stringResource(R.string.badge_self_issued)
+        else -> null
+    }
+    val matchSelfBadge = selfSignedLabel != null &&
+        (trimmedQuery.isEmpty() || selfSignedLabel.contains(trimmedQuery, ignoreCase = true))
+    val showValidity = trimmedQuery.isEmpty() || filteredValidityRows.isNotEmpty() || matchSelfBadge
+
+    val allCryptoRows = remember(parsed) {
+        buildList {
+            add(SearchableFieldRow("Public Key Algorithm", parsed.publicKeyAlgorithm, mono = false))
+            parsed.publicKeyCurveOrDetail?.let { detail ->
+                add(SearchableFieldRow("Curve / Parameters", detail, mono = false))
+            }
+            parsed.publicKeySize?.let { bits ->
+                add(SearchableFieldRow("Public Key Size", "$bits bits", mono = false))
+            }
+            add(SearchableFieldRow("Signature Algorithm", parsed.signatureAlgorithm, mono = false))
+            add(
+                SearchableFieldRow(
+                    label = "SHA-256 Fingerprint",
+                    value = parsed.sha256Fingerprint,
+                    mono = true,
+                    copyLabel = "SHA-256 Fingerprint",
+                )
+            )
+            add(
+                SearchableFieldRow(
+                    label = "SHA-1 Fingerprint",
+                    value = parsed.sha1Fingerprint,
+                    mono = true,
+                    copyLabel = "SHA-1 Fingerprint",
+                )
+            )
+        }
+    }
+    val filteredCryptoRows = remember(allCryptoRows, trimmedQuery) {
+        allCryptoRows.filter { it.matches(trimmedQuery) }
+    }
+    val showCrypto = trimmedQuery.isEmpty() || filteredCryptoRows.isNotEmpty()
 
     val filteredStdExtensions = remember(parsed.standardExtensions, trimmedQuery) {
         if (trimmedQuery.isEmpty()) parsed.standardExtensions
         else parsed.standardExtensions.filter { ext ->
             ext.oid.contains(trimmedQuery, ignoreCase = true) ||
                 ext.label.contains(trimmedQuery, ignoreCase = true) ||
-                ext.value.contains(trimmedQuery, ignoreCase = true)
+                ext.value.contains(trimmedQuery, ignoreCase = true) ||
+                (ext.critical && "critical".contains(trimmedQuery, ignoreCase = true))
         }
     }
 
@@ -782,162 +986,161 @@ private fun CertificateDetailView(
             ext.oid.contains(trimmedQuery, ignoreCase = true) ||
                 ext.label.contains(trimmedQuery, ignoreCase = true) ||
                 ext.decodedValue.contains(trimmedQuery, ignoreCase = true) ||
-                ext.fullHex.contains(trimmedQuery, ignoreCase = true)
+                ext.fullHex.contains(trimmedQuery, ignoreCase = true) ||
+                (ext.critical && "critical".contains(trimmedQuery, ignoreCase = true)) ||
+                penSearchTag(ext.isPrivateEnterprise, ext.enterprisePen).contains(trimmedQuery, ignoreCase = true)
         }
     }
 
-    SelectionContainer {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
+    ) {
+        if (chain.size > 1) {
+            item(key = "chain_selector") {
+                ChainSelectorBar(
+                    chain = chain,
+                    selectedIndex = selectedIndex,
+                    chainLinkMatch = chainLinkMatch,
+                    onSelectChainIndex = onSelectChainIndex,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+
+        item(key = "summary_header") {
+            CertificateSummaryHeader(
+                parsed = parsed,
+                isPenFilterActive = isPenFilterActive,
+                onTogglePenFilter = {
+                    searchQuery = if (isPenFilterActive) "" else PEN_FILTER_TOKEN
+                },
+            )
+        }
+
+        item(key = "oid_search") {
+            CompactSearchField(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = stringResource(R.string.search_oids_placeholder),
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+
+        if (trimmedQuery.isNotEmpty() &&
+            !showIdentity &&
+            !showValidity &&
+            !showCrypto &&
+            filteredStdExtensions.isEmpty() &&
+            filteredAllExtensions.isEmpty()
         ) {
-            // ── Chain Switcher (when chain.size > 1) ──────────────────
-            if (chain.size > 1) {
-                item(key = "chain_selector") {
-                    ChainSelectorBar(
-                        chain = chain,
-                        selectedIndex = selectedIndex,
-                        chainLinkMatch = chainLinkMatch,
-                        onSelectChainIndex = onSelectChainIndex,
-                    )
-                }
-            }
-
-            // ── At-a-Glance Summary Header Card ───────────────────────
-            item(key = "summary_header") {
-                CertificateSummaryCard(parsed = parsed)
-            }
-
-            // ── Search / Filter OIDs & Attributes ─────────────────────
-            item(key = "oid_search") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = {
-                        Text(text = stringResource(R.string.search_oids_placeholder))
-                    },
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_search),
-                            contentDescription = null,
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_close),
-                                    contentDescription = stringResource(R.string.action_clear_search),
-                                )
-                            }
-                        }
-                    },
+            item(key = "no_matches") {
+                Text(
+                    text = stringResource(R.string.no_matching_fields, trimmedQuery),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp),
                 )
             }
+        }
 
-            val showIdentity = trimmedQuery.isEmpty() ||
-                filteredSubjectAttrs.isNotEmpty() ||
-                filteredSans.isNotEmpty() ||
-                parsed.subject.contains(trimmedQuery, ignoreCase = true) ||
-                parsed.issuer.contains(trimmedQuery, ignoreCase = true) ||
-                parsed.serialNumberHex.contains(trimmedQuery, ignoreCase = true)
-
-            if (trimmedQuery.isNotEmpty() &&
-                !showIdentity &&
-                filteredStdExtensions.isEmpty() &&
-                filteredAllExtensions.isEmpty()
-            ) {
-                item(key = "no_matches") {
-                    Text(
-                        text = stringResource(R.string.no_matching_fields, trimmedQuery),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
+        if (showIdentity) {
+            item(key = "section_identity") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_identity),
+                    iconRes = R.drawable.ic_badge,
+                    isExpanded = isSectionExpanded(SEC_IDENTITY),
+                    onToggle = { handleSectionToggle(SEC_IDENTITY) },
+                ) {
+                    IdentityContent(
+                        parsed = parsed,
+                        subjectAttributes = filteredSubjectAttrs,
+                        sanEntries = filteredSans,
+                        ianEntries = filteredIans,
+                        showSubjectDn = matchSubjectDn,
+                        showIssuerDn = matchIssuerDn,
+                        showSerialHex = matchSerialHex,
+                        showSerialDec = matchSerialDec,
+                        onCopy = onCopy,
                     )
                 }
             }
+        }
 
-            // ── 1. Identity & Subject Attributes ──────────────────────
-            if (showIdentity) {
-                item(key = "section_identity") {
-                    ExpandableSectionCard(
-                        title = stringResource(R.string.section_identity),
-                        iconRes = R.drawable.ic_badge,
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
-                    ) {
-                        IdentityContent(
-                            parsed = parsed,
-                            subjectAttributes = filteredSubjectAttrs,
-                            sanEntries = filteredSans,
-                            onCopy = onCopy,
-                        )
-                    }
+        if (showValidity) {
+            item(key = "section_validity") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_validity),
+                    iconRes = R.drawable.ic_schedule,
+                    isExpanded = isSectionExpanded(SEC_VALIDITY),
+                    onToggle = { handleSectionToggle(SEC_VALIDITY) },
+                ) {
+                    ValidityContent(
+                        rows = filteredValidityRows,
+                        parsed = parsed,
+                        showSelfBadge = matchSelfBadge,
+                        onCopy = onCopy,
+                    )
                 }
             }
+        }
 
-            // ── 2. Validity & Chain Status ────────────────────────────
-            if (trimmedQuery.isEmpty()) {
-                item(key = "section_validity") {
-                    ExpandableSectionCard(
-                        title = stringResource(R.string.section_validity),
-                        iconRes = R.drawable.ic_schedule,
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
-                    ) {
-                        ValidityContent(parsed = parsed, chainLinkMatch = chainLinkMatch)
-                    }
+        if (showCrypto) {
+            item(key = "section_crypto") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_cryptography),
+                    iconRes = R.drawable.ic_key,
+                    isExpanded = isSectionExpanded(SEC_CRYPTO),
+                    onToggle = { handleSectionToggle(SEC_CRYPTO) },
+                ) {
+                    CryptoContent(rows = filteredCryptoRows, onCopy = onCopy)
                 }
             }
+        }
 
-            // ── 3. Cryptography & Raw Formats ─────────────────────────
-            if (trimmedQuery.isEmpty()) {
-                item(key = "section_crypto") {
-                    ExpandableSectionCard(
-                        title = stringResource(R.string.section_cryptography),
-                        iconRes = R.drawable.ic_key,
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
-                    ) {
-                        CryptoContent(parsed = parsed, onCopy = onCopy)
-                    }
+        if (filteredStdExtensions.isNotEmpty()) {
+            item(key = "section_standard_ext") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_standard_extensions),
+                    iconRes = R.drawable.ic_policy,
+                    isExpanded = isSectionExpanded(SEC_STD_EXT),
+                    onToggle = { handleSectionToggle(SEC_STD_EXT) },
+                    badge = filteredStdExtensions.size.toString(),
+                ) {
+                    StandardExtensionsContent(
+                        extensions = filteredStdExtensions,
+                        onCopy = onCopy,
+                    )
                 }
             }
+        }
 
-            // ── 4. Decoded Standard & Enterprise Extensions ───────────
-            if (filteredStdExtensions.isNotEmpty()) {
-                item(key = "section_standard_ext") {
-                    ExpandableSectionCard(
-                        title = stringResource(R.string.section_standard_extensions),
-                        iconRes = R.drawable.ic_verified_user,
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
-                    ) {
-                        StandardExtensionsContent(
-                            extensions = filteredStdExtensions,
-                            onCopy = onCopy,
-                        )
-                    }
+        if (filteredAllExtensions.isNotEmpty()) {
+            item(key = "section_all_ext") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_all_extensions),
+                    iconRes = R.drawable.ic_extension,
+                    isExpanded = isSectionExpanded(SEC_ALL_EXT),
+                    onToggle = { handleSectionToggle(SEC_ALL_EXT) },
+                    badge = filteredAllExtensions.size.toString(),
+                ) {
+                    AllExtensionsContent(
+                        extensions = filteredAllExtensions,
+                        onCopy = onCopy,
+                    )
                 }
             }
+        }
 
-            // ── 5. All Extensions & OIDs (incl. Private Enterprise OIDs) ──
-            if (filteredAllExtensions.isNotEmpty()) {
-                item(key = "section_all_ext") {
-                    ExpandableSectionCard(
-                        title = stringResource(R.string.section_all_extensions, filteredAllExtensions.size),
-                        iconRes = R.drawable.ic_extension,
-                        expandAllEpoch = expandAllEpoch,
-                        expandAllTarget = expandAllTarget,
-                    ) {
-                        AllExtensionsContent(
-                            extensions = filteredAllExtensions,
-                            onCopy = onCopy,
-                        )
-                    }
+        if (trimmedQuery.isEmpty()) {
+            item(key = "section_raw") {
+                CollapsibleSection(
+                    title = stringResource(R.string.section_raw),
+                    iconRes = R.drawable.ic_data_object,
+                    isExpanded = isSectionExpanded(SEC_RAW),
+                    onToggle = { handleSectionToggle(SEC_RAW) },
+                ) {
+                    RawContent(parsed = parsed, onCopy = onCopy)
                 }
             }
         }
@@ -951,50 +1154,55 @@ private fun ChainSelectorBar(
     chainLinkMatch: Boolean?,
     onSelectChainIndex: (Int) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(chain) { index, cert ->
-                val roleLabel = when (cert.chainRole) {
-                    ChainRole.LEAF -> "Leaf"
-                    ChainRole.INTERMEDIATE_CA -> "Intermediate"
-                    ChainRole.ROOT_CA -> "Root CA"
-                    ChainRole.SINGLE -> "Cert"
+    DisableSelection {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(chain) { index, cert ->
+                    val roleLabel = when (cert.chainRole) {
+                        ChainRole.LEAF -> "Leaf"
+                        ChainRole.INTERMEDIATE_CA -> "Intermediate"
+                        ChainRole.ROOT_CA -> "Root CA"
+                        ChainRole.SINGLE -> "Cert"
+                    }
+                    FilterChip(
+                        selected = index == selectedIndex,
+                        onClick = { onSelectChainIndex(index) },
+                        label = {
+                            Text(
+                                text = "[$index] $roleLabel: ${cert.primaryName.take(22)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
                 }
-                FilterChip(
-                    selected = index == selectedIndex,
-                    onClick = { onSelectChainIndex(index) },
-                    label = {
-                        Text(
-                            text = "[$index] $roleLabel: ${cert.primaryName.take(22)}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                )
             }
-        }
 
-        if (chainLinkMatch != null) {
-            val semantic = LocalSemanticColors.current
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (chainLinkMatch) R.drawable.ic_check_circle else R.drawable.ic_warning
-                    ),
-                    contentDescription = null,
-                    tint = if (chainLinkMatch) semantic.onValidContainer else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = stringResource(
-                        if (chainLinkMatch) R.string.chain_link_verified else R.string.chain_link_mismatch
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (chainLinkMatch) semantic.onValidContainer else MaterialTheme.colorScheme.error,
-                )
+            if (chainLinkMatch != null) {
+                val semantic = LocalSemanticColors.current
+                val statusColor = if (chainLinkMatch) semantic.validText else MaterialTheme.colorScheme.error
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(start = 2.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (chainLinkMatch) R.drawable.ic_check_circle else R.drawable.ic_warning
+                        ),
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (chainLinkMatch) R.string.chain_link_verified else R.string.chain_link_mismatch
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                    )
+                }
             }
         }
     }
@@ -1002,26 +1210,30 @@ private fun ChainSelectorBar(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CertificateSummaryCard(parsed: ParsedCertificate) {
+private fun CertificateSummaryHeader(
+    parsed: ParsedCertificate,
+    isPenFilterActive: Boolean,
+    onTogglePenFilter: () -> Unit,
+) {
     val semantic = LocalSemanticColors.current
     val (statusLabel, statusBg, statusFg) = when (parsed.validityStatus) {
         ValidityStatus.VALID -> Triple(
-            "${stringResource(R.string.badge_valid)} • ${parsed.daysUntilExpiry}d left",
+            "${stringResource(R.string.badge_valid).uppercase()} · ${parsed.daysUntilExpiry}D",
             semantic.validContainer,
             semantic.onValidContainer,
         )
         ValidityStatus.EXPIRING_SOON -> Triple(
-            "${stringResource(R.string.badge_expiring_soon)} • ${parsed.daysUntilExpiry}d left",
+            "${stringResource(R.string.badge_expiring_soon).uppercase()} · ${parsed.daysUntilExpiry}D",
             semantic.warningContainer,
             semantic.onWarningContainer,
         )
         ValidityStatus.EXPIRED -> Triple(
-            "${stringResource(R.string.badge_expired)} • ${kotlin.math.abs(parsed.daysUntilExpiry)}d ago",
+            "${stringResource(R.string.badge_expired).uppercase()} · ${abs(parsed.daysUntilExpiry)}D AGO",
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
         )
         ValidityStatus.NOT_YET_VALID -> Triple(
-            "${stringResource(R.string.badge_not_yet_valid)} • in ${parsed.daysUntilValid}d",
+            "${stringResource(R.string.badge_not_yet_valid).uppercase()} · IN ${parsed.daysUntilValid}D",
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
         )
@@ -1033,81 +1245,99 @@ private fun CertificateSummaryCard(parsed: ParsedCertificate) {
         CertificateSource.CA_SYSTEM -> stringResource(R.string.source_ca_system)
     }
 
-    val keySummary = buildString {
-        append(parsed.publicKeyAlgorithm)
-        parsed.publicKeySize?.let { append(" $it-bit") }
-        parsed.publicKeyCurveOrDetail?.let { append(" • $it") }
+    val issuerSummary = remember(parsed.issuerAttributes, parsed.issuer) {
+        formatIssuerSummary(parsed)
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-        ),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = parsed.primaryName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
+    val keySummary = remember(parsed.publicKeyAlgorithm, parsed.publicKeySize, parsed.publicKeyCurveOrDetail) {
+        buildString {
+            append(parsed.publicKeyAlgorithm)
+            parsed.publicKeySize?.let { append(" · $it") }
+            parsed.publicKeyCurveOrDetail?.let { append(" · $it") }
+        }
+    }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                StatusPill(text = statusLabel, containerColor = statusBg, contentColor = statusFg)
-                StatusPill(
-                    text = sourceLabel,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                StatusPill(
-                    text = keySummary,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                )
-                if (parsed.chainLength > 1) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = parsed.primaryName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                    )
                     StatusPill(
-                        text = "Chain ${parsed.chainIndex + 1}/${parsed.chainLength}",
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        text = statusLabel,
+                        containerColor = statusBg,
+                        contentColor = statusFg,
                     )
                 }
-                if (parsed.privateOidCount > 0) {
-                    StatusPill(
-                        text = "${parsed.privateOidCount} Private OID(s)",
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
+
+                Text(
+                    text = stringResource(R.string.summary_issued_by, issuerSummary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                FlowRow(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    InfoChip(text = sourceLabel)
+                    InfoChip(text = keySummary)
+                    if (parsed.isSelfSigned) {
+                        InfoChip(text = stringResource(R.string.badge_self_signed))
+                    } else if (parsed.isSelfIssued) {
+                        InfoChip(text = stringResource(R.string.badge_self_issued))
+                    }
+                    if (parsed.chainLength > 1) {
+                        InfoChip(text = "Chain ${parsed.chainIndex + 1}/${parsed.chainLength}")
+                    }
+                    if (parsed.privateOidCount > 0) {
+                        StatusPill(
+                            text = pluralStringResource(
+                                R.plurals.summary_private_oids_chip,
+                                parsed.privateOidCount,
+                                parsed.privateOidCount,
+                            ),
+                            containerColor = if (isPenFilterActive) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            },
+                            contentColor = if (isPenFilterActive) {
+                                MaterialTheme.colorScheme.onTertiary
+                            } else {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            },
+                            onClick = onTogglePenFilter,
+                        )
+                    }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun StatusPill(
-    text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color,
-) {
-    Surface(
-        color = containerColor,
-        shape = MaterialTheme.shapes.small,
-    ) {
         Text(
-            text = text,
+            text = stringResource(R.string.summary_copy_select_hint),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = contentColor,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp),
         )
     }
 }
@@ -1119,70 +1349,63 @@ private fun IdentityContent(
     parsed: ParsedCertificate,
     subjectAttributes: List<RdnAttribute>,
     sanEntries: List<AlternativeNameEntry>,
+    ianEntries: List<AlternativeNameEntry>,
+    showSubjectDn: Boolean,
+    showIssuerDn: Boolean,
+    showSerialHex: Boolean,
+    showSerialDec: Boolean,
     onCopy: (String, String) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        // Structured Subject RDN Attributes (includes private company OIDs in Subject DN)
+    Column(modifier = Modifier.fillMaxWidth()) {
         if (subjectAttributes.isNotEmpty()) {
-            Text(
-                text = "Subject Attributes (RDNs)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            MicroLabel(text = "Subject Attributes (RDNs)")
             subjectAttributes.forEach { attr ->
                 RdnAttributeRow(attr = attr, onCopy = onCopy)
             }
         }
 
-        CopyableDetailRow(
-            label = "Subject DN (RFC 2253)",
-            value = parsed.subject,
-            onCopy = { onCopy("Subject DN", parsed.subject) },
-        )
+        if (showSubjectDn) {
+            FieldRow(
+                label = "Subject DN (RFC 2253)",
+                value = parsed.subject,
+                onCopy = { onCopy("Subject DN", parsed.subject) },
+            )
+        }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (showIssuerDn) {
+            FieldRow(
+                label = "Issuer DN",
+                value = parsed.issuer,
+                onCopy = { onCopy("Issuer DN", parsed.issuer) },
+            )
+        }
 
-        CopyableDetailRow(
-            label = "Issuer DN",
-            value = parsed.issuer,
-            onCopy = { onCopy("Issuer DN", parsed.issuer) },
-        )
+        if (showSerialHex) {
+            FieldRow(
+                label = "Serial Number (Hex)",
+                value = parsed.serialNumberHex,
+                onCopy = { onCopy("Serial Number", parsed.serialNumberHex) },
+            )
+        }
 
-        CopyableDetailRow(
-            label = "Serial Number (Hex)",
-            value = parsed.serialNumberHex,
-            onCopy = { onCopy("Serial Number", parsed.serialNumberHex) },
-        )
-
-        CopyableDetailRow(
-            label = "Serial Number (Decimal)",
-            value = parsed.serialNumberDecimal,
-            onCopy = { onCopy("Serial Decimal", parsed.serialNumberDecimal) },
-        )
+        if (showSerialDec) {
+            FieldRow(
+                label = "Serial Number (Decimal)",
+                value = parsed.serialNumberDecimal,
+                onCopy = { onCopy("Serial Decimal", parsed.serialNumberDecimal) },
+            )
+        }
 
         if (sanEntries.isNotEmpty()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                text = "Subject Alternative Names (${sanEntries.size})",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            MicroLabel(text = "Subject Alternative Names (${sanEntries.size})", topPadding = 8)
             sanEntries.forEach { san ->
                 AlternativeNameRow(entry = san, onCopy = onCopy)
             }
         }
 
-        if (parsed.issuerAlternativeNames.isNotEmpty()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                text = "Issuer Alternative Names (${parsed.issuerAlternativeNames.size})",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            parsed.issuerAlternativeNames.forEach { ian ->
+        if (ianEntries.isNotEmpty()) {
+            MicroLabel(text = "Issuer Alternative Names (${ianEntries.size})", topPadding = 8)
+            ianEntries.forEach { ian ->
                 AlternativeNameRow(entry = ian, onCopy = onCopy)
             }
         }
@@ -1195,41 +1418,53 @@ private fun RdnAttributeRow(
     onCopy: (String, String) -> Unit,
 ) {
     val header = if (attr.shortName != null) {
-        "${attr.shortName} • ${attr.label}"
+        "${attr.shortName} · ${attr.label}"
     } else {
         attr.label
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = header,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            if (attr.isPrivateEnterprise && attr.enterprisePen != null) {
-                StatusPill(
-                    text = stringResource(R.string.badge_private_oid, attr.enterprisePen),
-                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCopy(header, attr.value) }
+            .padding(vertical = 4.dp),
+    ) {
+        DisableSelection {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = header.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (attr.isPrivateEnterprise && attr.enterprisePen != null) {
+                    StatusPill(
+                        text = stringResource(R.string.badge_private_oid, attr.enterprisePen),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = stringResource(R.string.action_copy_field, header),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(13.dp),
                 )
             }
-            CopyIconButton(label = header, onClick = { onCopy(header, attr.value) })
         }
         Text(
             text = attr.value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = FontFamily.Monospace,
+            style = MonoBody,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = 1.dp),
         )
         if (attr.shortName == null || attr.isPrivateEnterprise) {
             Text(
-                text = "OID: ${attr.oid}",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                text = attr.oid,
+                style = MonoMicro,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1241,24 +1476,22 @@ private fun AlternativeNameRow(
     entry: AlternativeNameEntry,
     onCopy: (String, String) -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCopy(entry.typeLabel, entry.value) }
+            .padding(vertical = 4.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+        DisableSelection {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = entry.typeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = entry.typeLabel.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 if (entry.isPrivateEnterprise && entry.enterprisePen != null) {
@@ -1268,125 +1501,81 @@ private fun AlternativeNameRow(
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
                 }
-                CopyIconButton(label = entry.typeLabel, onClick = { onCopy(entry.typeLabel, entry.value) })
-            }
-            Text(
-                text = entry.value,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-            )
-            entry.oid?.let { oid ->
-                Text(
-                    text = "OID: $oid",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = stringResource(R.string.action_copy_field, entry.typeLabel),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(13.dp),
                 )
             }
+        }
+        Text(
+            text = entry.value,
+            style = MonoBody,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(top = 1.dp),
+        )
+        entry.oid?.let { oid ->
+            Text(
+                text = oid,
+                style = MonoMicro,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
 private fun ValidityContent(
+    rows: List<SearchableFieldRow>,
     parsed: ParsedCertificate,
-    chainLinkMatch: Boolean?,
+    showSelfBadge: Boolean,
+    onCopy: (String, String) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SimpleDetailRow(
-            label = "Not Before",
-            value = formatInstantDual(parsed.notBefore),
-        )
-        SimpleDetailRow(
-            label = "Not After",
-            value = formatInstantDual(parsed.notAfter),
-        )
-        SimpleDetailRow(
-            label = "X.509 Version",
-            value = "v${parsed.version}",
-        )
-        SimpleDetailRow(
-            label = "Chain Position",
-            value = "${parsed.chainIndex + 1} of ${parsed.chainLength} (${parsed.chainRole.name.replace('_', ' ')})",
-        )
-        parsed.alias?.let { alias ->
-            SimpleDetailRow(label = "KeyStore Alias", value = alias)
-        }
-
-        if (parsed.isSelfSigned) {
-            StatusPill(
-                text = stringResource(R.string.badge_self_signed),
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-        } else if (parsed.isSelfIssued) {
-            StatusPill(
-                text = stringResource(R.string.badge_self_issued),
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        rows.forEach { row ->
+            FieldRow(
+                label = row.label,
+                value = row.value,
+                mono = row.mono,
+                valueColor = row.valueColor,
+                onCopy = row.copyLabel?.let { lbl -> { onCopy(lbl, row.value) } },
             )
         }
 
-        if (chainLinkMatch != null) {
-            SimpleDetailRow(
-                label = "Parent Chain Linkage",
-                value = stringResource(
-                    if (chainLinkMatch) R.string.chain_link_verified else R.string.chain_link_mismatch
-                ),
-            )
+        if (showSelfBadge) {
+            DisableSelection {
+                Row(modifier = Modifier.padding(top = 6.dp)) {
+                    if (parsed.isSelfSigned) {
+                        StatusPill(
+                            text = stringResource(R.string.badge_self_signed),
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    } else if (parsed.isSelfIssued) {
+                        InfoChip(text = stringResource(R.string.badge_self_issued))
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun CryptoContent(
-    parsed: ParsedCertificate,
+    rows: List<SearchableFieldRow>,
     onCopy: (String, String) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        SimpleDetailRow(label = "Public Key Algorithm", value = parsed.publicKeyAlgorithm)
-        parsed.publicKeyCurveOrDetail?.let { detail ->
-            SimpleDetailRow(label = "Curve / Parameters", value = detail)
-        }
-        parsed.publicKeySize?.let { bits ->
-            SimpleDetailRow(label = "Public Key Size", value = "$bits bits")
-        }
-        SimpleDetailRow(label = "Signature Algorithm", value = parsed.signatureAlgorithm)
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        CopyableDetailRow(
-            label = "SHA-256 Fingerprint",
-            value = parsed.sha256Fingerprint,
-            onCopy = { onCopy("SHA-256 Fingerprint", parsed.sha256Fingerprint) },
-        )
-        CopyableDetailRow(
-            label = "SHA-1 Fingerprint",
-            value = parsed.sha1Fingerprint,
-            onCopy = { onCopy("SHA-1 Fingerprint", parsed.sha1Fingerprint) },
-        )
-
-        if (!parsed.rawPem.isNullOrEmpty()) {
-            ExpandableCopyableBlock(
-                label = "PEM (Certificate)",
-                fullValue = parsed.rawPem,
-                collapsedMaxLines = 5,
-                onCopy = { onCopy("PEM", parsed.rawPem) },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        rows.forEach { row ->
+            FieldRow(
+                label = row.label,
+                value = row.value,
+                mono = row.mono,
+                valueColor = row.valueColor,
+                onCopy = row.copyLabel?.let { lbl -> { onCopy(lbl, row.value) } },
             )
         }
-
-        ExpandableCopyableBlock(
-            label = "DER (Hex, ${parsed.rawDerHex.length / 2} bytes)",
-            fullValue = parsed.rawDerHex,
-            collapsedMaxLines = 3,
-            onCopy = { onCopy("DER Hex", parsed.rawDerHex) },
-        )
     }
 }
 
@@ -1395,45 +1584,54 @@ private fun StandardExtensionsContent(
     extensions: List<StandardExtensionEntry>,
     onCopy: (String, String) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         extensions.forEachIndexed { index, ext ->
             if (index > 0) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = ext.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (ext.critical) {
-                        StatusPill(
-                            text = stringResource(R.string.badge_critical),
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onCopy(ext.label, ext.value) }
+                    .padding(vertical = 7.dp),
+            ) {
+                DisableSelection {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = ext.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (ext.critical) {
+                            StatusPill(
+                                text = stringResource(R.string.badge_critical),
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_copy),
+                            contentDescription = stringResource(R.string.action_copy_field, ext.label),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(13.dp),
                         )
                     }
-                    CopyIconButton(label = ext.label, onClick = { onCopy(ext.label, ext.value) })
                 }
                 Text(
                     text = ext.oid,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = MonoMicro,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = ext.value,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = MonoBody,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 3.dp),
                 )
             }
         }
@@ -1445,89 +1643,267 @@ private fun AllExtensionsContent(
     extensions: List<ExtensionEntry>,
     onCopy: (String, String) -> Unit,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        extensions.forEach { ext ->
-            ExtensionCard(ext = ext, onCopy = onCopy)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        extensions.forEachIndexed { index, ext ->
+            if (index > 0) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            }
+            ExtensionRow(ext = ext, onCopy = onCopy)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExtensionCard(
+private fun ExtensionRow(
     ext: ExtensionEntry,
     onCopy: (String, String) -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
+    var showFullDecoded by rememberSaveable(ext.oid, ext.decodedValue.hashCode()) { mutableStateOf(false) }
+    var isDecodedOverflowing by remember(ext.decodedValue) { mutableStateOf(false) }
+    var showHex by rememberSaveable(ext.oid, "hex") { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        // Row 1: Extension name + status pills + Copy Decoded ASN.1 button (non-overlapping target)
+        DisableSelection {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = ext.label,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                CopyIconButton(label = "OID", onClick = { onCopy("OID", ext.oid) })
+                if (ext.critical) {
+                    StatusPill(
+                        text = stringResource(R.string.badge_critical),
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                if (ext.isPrivateEnterprise && ext.enterprisePen != null) {
+                    StatusPill(
+                        text = stringResource(R.string.badge_private_oid, ext.enterprisePen),
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
+                IconButton(
+                    onClick = { onCopy("${ext.label} (Decoded)", ext.decodedValue) },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_copy),
+                        contentDescription = stringResource(R.string.action_copy_field, "${ext.label} (Decoded)"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
+        }
 
+        // Row 2: OID line with dedicated tap-to-copy target
+        Row(
+            modifier = Modifier
+                .clickable { onCopy("OID", ext.oid) }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = ext.oid,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
+                style = MonoMicro,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(modifier = Modifier.width(5.dp))
+            DisableSelection {
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = stringResource(R.string.action_copy_field, "OID"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(11.dp),
+                )
+            }
+        }
 
-            if (ext.critical || ext.isPrivateEnterprise) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Row 3: Decoded ASN.1 shown directly (no redundant "Decoded ASN.1" label)
+        Text(
+            text = ext.decodedValue,
+            style = MonoBody,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = if (showFullDecoded) Int.MAX_VALUE else 8,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { result ->
+                if (!showFullDecoded) {
+                    isDecodedOverflowing = result.hasVisualOverflow
+                }
+            },
+            modifier = Modifier.padding(top = 3.dp),
+        )
+
+        // Row 4: Non-overlapping action row (Show More / Show Hex / Copy Hex)
+        val hasDecodedToggle = isDecodedOverflowing || showFullDecoded
+        val hasHex = ext.fullHex.isNotEmpty()
+        if (hasDecodedToggle || hasHex) {
+            DisableSelection {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (ext.critical) {
-                        StatusPill(
-                            text = stringResource(R.string.badge_critical),
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    if (hasDecodedToggle) {
+                        Text(
+                            text = stringResource(
+                                if (showFullDecoded) R.string.action_show_less else R.string.action_show_more
+                            ).uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { showFullDecoded = !showFullDecoded }
+                                .padding(vertical = 6.dp),
                         )
                     }
-                    if (ext.isPrivateEnterprise && ext.enterprisePen != null) {
-                        StatusPill(
-                            text = stringResource(R.string.badge_private_oid, ext.enterprisePen),
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    if (hasHex) {
+                        Text(
+                            text = if (showHex) {
+                                stringResource(R.string.action_hide_hex)
+                            } else {
+                                stringResource(R.string.action_show_hex, ext.fullHex.length / 2)
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { showHex = !showHex }
+                                .padding(vertical = 6.dp),
                         )
+                        if (showHex) {
+                            Text(
+                                text = stringResource(R.string.action_copy_hex),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable { onCopy("${ext.label} (Hex)", ext.fullHex) }
+                                    .padding(vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
+        }
 
-            ExpandableCopyableBlock(
-                label = "Decoded ASN.1",
-                fullValue = ext.decodedValue,
-                collapsedMaxLines = 8,
-                onCopy = { onCopy("${ext.label} (Decoded)", ext.decodedValue) },
+        // Row 5: Collapsible raw hex dump
+        AnimatedVisibility(visible = showHex && hasHex) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+            ) {
+                Text(
+                    text = ext.fullHex,
+                    style = MonoMicro,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RawContent(
+    parsed: ParsedCertificate,
+    onCopy: (String, String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!parsed.rawPem.isNullOrEmpty()) {
+            RawBlock(
+                title = "PEM",
+                text = parsed.rawPem,
+                copyLabel = "PEM",
+                onCopy = onCopy,
             )
+        }
+        RawBlock(
+            title = "DER (HEX · ${parsed.rawDerHex.length / 2} B)",
+            text = parsed.rawDerHex,
+            copyLabel = "DER Hex",
+            onCopy = onCopy,
+        )
+    }
+}
 
-            if (ext.fullHex.isNotEmpty()) {
-                ExpandableCopyableBlock(
-                    label = "Raw Hex (${ext.fullHex.length / 2} bytes)",
-                    fullValue = ext.fullHex,
-                    collapsedMaxLines = 2,
-                    onCopy = { onCopy("${ext.label} (Hex)", ext.fullHex) },
+@Composable
+private fun RawBlock(
+    title: String,
+    text: String,
+    copyLabel: String,
+    onCopy: (String, String) -> Unit,
+) {
+    var showAll by rememberSaveable(title, text.hashCode()) { mutableStateOf(false) }
+    var isOverflowing by remember(text) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        MicroLabel(text = title)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+        ) {
+            Text(
+                text = text,
+                style = MonoMicro,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (showAll) Int.MAX_VALUE else 6,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!showAll) {
+                        isOverflowing = result.hasVisualOverflow
+                    }
+                },
+                modifier = Modifier.padding(10.dp),
+            )
+        }
+        DisableSelection {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isOverflowing || showAll) {
+                    Text(
+                        text = stringResource(
+                            if (showAll) R.string.action_show_less else R.string.action_show_more
+                        ).uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clickable { showAll = !showAll }
+                            .padding(vertical = 6.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = stringResource(R.string.action_copy_short),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable { onCopy(copyLabel, text) }
+                        .padding(vertical = 6.dp),
                 )
             }
         }
@@ -1536,196 +1912,265 @@ private fun ExtensionCard(
 
 // ── Reusable UI Helper Composables ────────────────────────────────────────
 
-/**
- * Collapsible Material 3 section card.
- * Only the header row toggles expansion so body text can be freely selected/copied.
- */
 @Composable
-private fun ExpandableSectionCard(
+private fun CollapsibleSection(
     title: String,
     @DrawableRes iconRes: Int,
-    expandAllEpoch: Int,
-    expandAllTarget: Boolean,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    badge: String? = null,
     content: @Composable () -> Unit,
 ) {
-    var expanded by rememberSaveable(title) { mutableStateOf(true) }
-
-    LaunchedEffect(expandAllEpoch) {
-        if (expandAllEpoch > 0) {
-            expanded = expandAllTarget
-        }
-    }
-
     val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = if (isExpanded) 180f else 0f,
         label = "SectionChevron",
     )
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = tween(250)),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        ),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .padding(end = 12.dp)
-                        .size(22.dp),
-                )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (badge != null) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_expand_more),
-                    contentDescription = stringResource(
-                        if (expanded) R.string.action_collapse_section else R.string.action_expand_section,
-                        title,
-                    ),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(22.dp)
-                        .rotate(chevronRotation),
+                    modifier = Modifier.padding(end = 6.dp),
                 )
             }
+            Icon(
+                painter = painterResource(R.drawable.ic_expand_more),
+                contentDescription = stringResource(
+                    if (isExpanded) R.string.action_collapse_section else R.string.action_expand_section,
+                    title,
+                ),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(chevronRotation),
+            )
+        }
 
-            AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(visible = isExpanded) {
+            SelectionContainer {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        .padding(start = 28.dp, bottom = 10.dp),
                 ) {
                     content()
                 }
             }
         }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
 @Composable
-private fun SimpleDetailRow(label: String, value: String) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontFamily = FontFamily.Monospace,
-        )
-    }
-}
-
-@Composable
-private fun CopyableDetailRow(
+private fun FieldRow(
     label: String,
     value: String,
-    onCopy: () -> Unit,
+    mono: Boolean = true,
+    valueColor: Color = Color.Unspecified,
+    onCopy: (() -> Unit)? = null,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f),
-            )
-            CopyIconButton(label = label, onClick = onCopy)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onCopy != null) Modifier.clickable { onCopy() } else Modifier)
+            .padding(vertical = 5.dp),
+    ) {
+        DisableSelection {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onCopy != null) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_copy),
+                        contentDescription = stringResource(R.string.action_copy_field, label),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
         }
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
+            style = if (mono) MonoBody else MaterialTheme.typography.bodyMedium,
+            color = if (valueColor == Color.Unspecified) MaterialTheme.colorScheme.onSurface else valueColor,
+            modifier = Modifier.padding(top = 1.dp),
         )
     }
 }
 
 @Composable
-private fun ExpandableCopyableBlock(
-    label: String,
-    fullValue: String,
-    collapsedMaxLines: Int,
-    onCopy: () -> Unit,
+private fun MicroLabel(
+    text: String,
+    topPadding: Int = 0,
 ) {
-    var showFull by rememberSaveable(label, fullValue.hashCode()) { mutableStateOf(false) }
-    var isOverflowing by remember(fullValue) { mutableStateOf(false) }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.weight(1f),
-            )
-            CopyIconButton(label = label, onClick = onCopy)
-        }
+    DisableSelection {
         Text(
-            text = fullValue,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            maxLines = if (showFull) Int.MAX_VALUE else collapsedMaxLines,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { result ->
-                if (!showFull) {
-                    isOverflowing = result.hasVisualOverflow
-                }
-            },
+            text = text.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = topPadding.dp, bottom = 2.dp),
         )
-        if (isOverflowing || showFull) {
-            TextButton(
-                onClick = { showFull = !showFull },
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+    }
+}
+
+@Composable
+private fun InfoChip(text: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(50),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+internal fun StatusPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    onClick: (() -> Unit)? = null,
+) {
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(50),
+        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+internal fun CompactSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    DisableSelection {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(8.dp),
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 38.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(if (showFull) R.string.action_show_less else R.string.action_show_more),
-                    style = MaterialTheme.typography.labelSmall,
+                Icon(
+                    painter = painterResource(R.drawable.ic_search),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clickable { onQueryChange("") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = stringResource(R.string.action_clear_search),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-@Composable
-private fun CopyIconButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.size(32.dp),
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_copy),
-            contentDescription = stringResource(R.string.action_copy_field, label),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
+// ── Pure Formatting & Clipboard Helpers ───────────────────────────────────
+
+private fun formatIssuerSummary(parsed: ParsedCertificate): String {
+    val cn = parsed.issuerAttributes.firstOrNull { it.shortName == "CN" }?.value?.takeIf { it.isNotBlank() }
+    val org = parsed.issuerAttributes.firstOrNull { it.shortName == "O" }?.value?.takeIf { it.isNotBlank() }
+    val ou = parsed.issuerAttributes.firstOrNull { it.shortName == "OU" }?.value?.takeIf { it.isNotBlank() }
+    return when {
+        cn != null && org != null && !cn.equals(org, ignoreCase = true) -> "$cn · $org"
+        cn != null -> cn
+        org != null -> org
+        ou != null -> ou
+        else -> parsed.issuer
     }
 }
+
+private fun penSearchTag(isPrivate: Boolean, pen: String?): String =
+    if (isPrivate) "Private OID PEN #${pen.orEmpty()}" else ""
 
 private fun formatInstantDual(instant: Instant): String {
     return "${UTC_FORMATTER.format(instant)}\n(${LOCAL_FORMATTER.format(instant)})"
