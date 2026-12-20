@@ -5,66 +5,62 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Scaled safely within the 66dp adaptive icon safe zone (21..87) -->
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.88"
-        android:scaleY="0.88">
-
-        <!-- Ribbon tails at bottom -->
-        <path
-            android:fillColor="#FFCA28"
-            android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
+    <!-- Artwork is drawn inside the 66dp adaptive-icon safe zone -->
+    <group>
+        <!-- Document (open where the loop overlaps) -->
         <path
             android:fillColor="@android:color/transparent"
-            android:strokeColor="#E65100"
-            android:strokeWidth="1.2"
-            android:pathData="M 44 68 L 42 84 L 54 76 L 66 84 L 64 68 Z" />
-
-        <!-- Certificate body fill + border stroke on top -->
-        <path
-            android:fillColor="#FFD54F"
-            android:pathData="M 24 22 L 84 22 Q 88 22 88 26 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 26 Q 20 22 24 22 Z" />
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.4"
+            android:strokeLineJoin="round"
+            android:pathData="M50.83 78H40A12 12 0 0 1 28 66V38A12 12 0 0 1 40 26H55L66 37V40.71" />
+        <!-- Folded corner -->
         <path
             android:fillColor="@android:color/transparent"
-            android:strokeColor="#E65100"
-            android:strokeWidth="1.8"
-            android:pathData="M 24 22 L 84 22 Q 88 22 88 26 L 88 70 Q 88 74 84 74 L 24 74 Q 20 74 20 70 L 20 26 Q 20 22 24 22 Z" />
-
-        <!-- Certificate inner border -->
-        <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#E65100"
-            android:strokeWidth="0.9"
-            android:strokeAlpha="0.6"
-            android:pathData="M 29 27 L 79 27 Q 81 27 81 29 L 81 65 Q 81 67 79 67 L 29 67 Q 27 67 27 65 L 27 29 Q 27 27 29 27 Z" />
-
-        <!-- Seal circles -->
-        <path
-            android:fillColor="#FFB300"
-            android:strokeColor="#E65100"
-            android:strokeWidth="1.5"
-            android:pathData="M 54 33 A 13 13 0 1 1 54 59 A 13 13 0 1 1 54 33 Z" />
-        <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#E65100"
-            android:strokeWidth="0.8"
-            android:strokeAlpha="0.6"
-            android:pathData="M 54 36 A 10 10 0 1 1 54 56 A 10 10 0 1 1 54 36 Z" />
-
-        <!-- Star in seal center -->
-        <path
-            android:fillColor="#E65100"
-            android:pathData="M 54 38 L 56.2 43.2 L 61.5 43.7 L 57.4 47.3 L 58.8 52.5 L 54 49.5 L 49.2 52.5 L 50.6 47.3 L 46.5 43.7 L 51.8 43.2 Z" />
-
-        <!-- Decorative lines -->
-        <path
-            android:fillColor="@android:color/transparent"
-            android:strokeColor="#E65100"
-            android:strokeWidth="1.2"
-            android:strokeAlpha="0.6"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.4"
             android:strokeLineCap="round"
-            android:pathData="M 33 34 L 40 34 M 68 34 L 75 34 M 33 58 L 42 58 M 66 58 L 75 58" />
+            android:strokeLineJoin="round"
+            android:pathData="M55 26V33A4 4 0 0 0 59 37H66" />
+        <!-- Seal with check -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M47.55 38.5L47.42 39.02L47.06 39.5L46.56 39.9L46.04 40.25L45.62 40.58L45.37 40.93L45.3 41.36L45.37 41.89L45.49 42.5L45.55 43.14L45.47 43.73L45.19 44.19L44.73 44.47L44.14 44.55L43.5 44.49L42.89 44.37L42.36 44.3L41.93 44.37L41.58 44.62L41.25 45.04L40.9 45.56L40.5 46.06L40.02 46.42L39.5 46.55L38.98 46.42L38.5 46.06L38.1 45.56L37.75 45.04L37.42 44.62L37.07 44.37L36.64 44.3L36.11 44.37L35.5 44.49L34.86 44.55L34.27 44.47L33.81 44.19L33.53 43.73L33.45 43.14L33.51 42.5L33.63 41.89L33.7 41.36L33.63 40.93L33.38 40.58L32.96 40.25L32.44 39.9L31.94 39.5L31.58 39.02L31.45 38.5L31.58 37.98L31.94 37.5L32.44 37.1L32.96 36.75L33.38 36.42L33.63 36.07L33.7 35.64L33.63 35.11L33.51 34.5L33.45 33.86L33.53 33.27L33.81 32.81L34.27 32.53L34.86 32.45L35.5 32.51L36.11 32.63L36.64 32.7L37.07 32.63L37.42 32.38L37.75 31.96L38.1 31.44L38.5 30.94L38.98 30.58L39.5 30.45L40.02 30.58L40.5 30.94L40.9 31.44L41.25 31.96L41.58 32.38L41.93 32.63L42.36 32.7L42.89 32.63L43.5 32.51L44.14 32.45L44.73 32.53L45.19 32.81L45.47 33.27L45.55 33.86L45.49 34.5L45.37 35.11L45.3 35.64L45.37 36.07L45.62 36.42L46.04 36.75L46.56 37.1L47.06 37.5L47.42 37.98Z" />
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#0A1640"
+            android:strokeWidth="1.9"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M36.1 38.6L38.6 41.2L43.2 35.9" />
+        <!-- Ribbon tails -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M35.6 43.9V51.1L39.5 48.5L43.4 51.1V43.9Z" />
+        <!-- Loop handle -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:pathData="M71.53 71.53L75.2 75.2" />
+        <!-- Loop lens -->
+        <path
+            android:fillColor="#0A1640"
+            android:pathData="M73.9 60A13.9 13.9 0 1 1 46.1 60A13.9 13.9 0 1 1 73.9 60Z" />
+        <!-- Loop ring -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="4.0"
+            android:pathData="M75.5 60A15.5 15.5 0 1 1 44.5 60A15.5 15.5 0 1 1 75.5 60Z" />
+        <!-- EKU / OID -->
+        <path
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="1.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M55.25 53.1H51.35V58.3H55.25M51.35 55.7H54.35M58.05 53.1V58.3M61.95 53.1L58.05 56.12M59.22 55.49L61.95 58.3M64.75 53.1V56.35A1.95 1.95 0 0 0 68.65 56.35V53.1M52.5 63.65A1.95 1.95 0 0 1 56.4 63.65V64.95A1.95 1.95 0 0 1 52.5 64.95ZM60 61.7V66.9M63.6 61.7H65.55A1.95 2.6 0 0 1 65.55 66.9H63.6Z" />
     </group>
 </vector>
