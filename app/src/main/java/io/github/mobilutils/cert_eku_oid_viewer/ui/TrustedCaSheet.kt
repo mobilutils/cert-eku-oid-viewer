@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.ui
+package io.github.mobilutils.cert_eku_oid_viewer.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,12 +40,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.R
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.TrustedCaSummary
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.LocalSemanticColors
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.theme.MonoMicro
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel.CaSheetState
+import io.github.mobilutils.cert_eku_oid_viewer.R
+import io.github.mobilutils.cert_eku_oid_viewer.data.TrustedCaSummary
+import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
+import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.LocalSemanticColors
+import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.MonoMicro
+import io.github.mobilutils.cert_eku_oid_viewer.viewmodel.CaSheetState
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 

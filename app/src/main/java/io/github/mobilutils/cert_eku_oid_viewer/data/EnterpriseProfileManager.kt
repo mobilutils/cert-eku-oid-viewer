@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.data
+package io.github.mobilutils.cert_eku_oid_viewer.data
 
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -8,7 +8,7 @@ import android.content.pm.CrossProfileApps
 import android.os.Build
 import android.os.UserHandle
 import android.os.UserManager
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.ui.MainActivity
+import io.github.mobilutils.cert_eku_oid_viewer.ui.MainActivity
 
 /**
  * Detected Android Enterprise enrollment / container context for the running process.

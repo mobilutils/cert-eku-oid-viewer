@@ -1,9 +1,9 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.data
+package io.github.mobilutils.cert_eku_oid_viewer.data
 
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ParsedCertificate
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.parser.CertParser
+import io.github.mobilutils.cert_eku_oid_viewer.model.CertificateSource
+import io.github.mobilutils.cert_eku_oid_viewer.model.ParsedCertificate
+import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
+import io.github.mobilutils.cert_eku_oid_viewer.parser.CertParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name

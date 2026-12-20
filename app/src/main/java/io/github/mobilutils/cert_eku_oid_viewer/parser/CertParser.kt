@@ -1,13 +1,13 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.parser
+package io.github.mobilutils.cert_eku_oid_viewer.parser
 
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.AlternativeNameEntry
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ChainRole
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ExtensionEntry
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ParsedCertificate
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.RdnAttribute
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.StandardExtensionEntry
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ValidityStatus
+import io.github.mobilutils.cert_eku_oid_viewer.model.AlternativeNameEntry
+import io.github.mobilutils.cert_eku_oid_viewer.model.CertificateSource
+import io.github.mobilutils.cert_eku_oid_viewer.model.ChainRole
+import io.github.mobilutils.cert_eku_oid_viewer.model.ExtensionEntry
+import io.github.mobilutils.cert_eku_oid_viewer.model.ParsedCertificate
+import io.github.mobilutils.cert_eku_oid_viewer.model.RdnAttribute
+import io.github.mobilutils.cert_eku_oid_viewer.model.StandardExtensionEntry
+import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
 import org.bouncycastle.asn1.ASN1BitString
 import org.bouncycastle.asn1.ASN1Boolean
 import org.bouncycastle.asn1.ASN1Encodable

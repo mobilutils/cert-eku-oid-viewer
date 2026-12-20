@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.model
+package io.github.mobilutils.cert_eku_oid_viewer.model
 
 import java.time.Instant
 
@@ -81,7 +81,7 @@ data class ExtensionEntry(
 )
 
 /**
- * Complete parsed certificate model returned by [io.github.mobilutils.certificate_viewer_ext_attr_oids.parser.CertParser].
+ * Complete parsed certificate model returned by [io.github.mobilutils.cert_eku_oid_viewer.parser.CertParser].
  * Pure JVM Kotlin — no Android dependencies for straightforward unit testing.
  */
 data class ParsedCertificate(

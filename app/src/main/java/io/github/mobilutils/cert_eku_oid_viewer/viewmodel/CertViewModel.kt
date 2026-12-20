@@ -1,4 +1,4 @@
-package io.github.mobilutils.certificate_viewer_ext_attr_oids.viewmodel
+package io.github.mobilutils.cert_eku_oid_viewer.viewmodel
 
 import android.app.Application
 import android.security.KeyChain
@@ -6,13 +6,13 @@ import android.security.KeyChainException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.EnterpriseProfileManager
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.EnterpriseProfileState
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.InstalledCaCatalog
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.data.InstalledCaRepository
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.CertificateSource
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.model.ParsedCertificate
-import io.github.mobilutils.certificate_viewer_ext_attr_oids.parser.CertParser
+import io.github.mobilutils.cert_eku_oid_viewer.data.EnterpriseProfileManager
+import io.github.mobilutils.cert_eku_oid_viewer.data.EnterpriseProfileState
+import io.github.mobilutils.cert_eku_oid_viewer.data.InstalledCaCatalog
+import io.github.mobilutils.cert_eku_oid_viewer.data.InstalledCaRepository
+import io.github.mobilutils.cert_eku_oid_viewer.model.CertificateSource
+import io.github.mobilutils.cert_eku_oid_viewer.model.ParsedCertificate
+import io.github.mobilutils.cert_eku_oid_viewer.parser.CertParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
