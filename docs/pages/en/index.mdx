@@ -1,0 +1,40 @@
+---
+title: Introduction
+description: Offline, ad-free Android X.509 certificate inspector for Extended Key Usage (EKU), certificate chains, and Private Enterprise OIDs across KeyChain and AndroidCAStore.
+---
+
+# Certificate EKU & OID Viewer
+
+**Certificate EKU & OID Viewer** is a lightweight, strictly offline Android utility developed by **mobilutils** for inspecting X.509 certificates, full certificate chains, Extended Key Usage (EKU) attributes, and custom or Private Enterprise Number (PEN) ASN.1 OIDs directly on the device.
+
+## Why This App Exists
+
+Debugging TLS/mTLS client authentication, 802.1X Wi-Fi, VPN, and EMM/MDM PKI deployments on Android is often frustrating. The built-in Android certificate screens show only basic subject and validity fields — hiding critical details such as:
+
+- Extended Key Usage (EKU) OIDs and critical extension flags
+- Custom vendor and Private Enterprise Number (`1.3.6.1.4.1.<PEN>.*`) extensions
+- Complete certificate chain structure (Leaf, Intermediate, Root) and SKI/AKI linkage
+- Whether a credential lives in the Personal profile, a Work Profile (BYOD/COPE), or `AndroidCAStore`
+
+This app follows Android standards ("by the book"): it works on **non-rooted devices** (Android 9 / API 28+), requests **zero permissions** (no internet access, no storage access), contains **no ads or tracking SDKs**, and processes everything strictly in memory on your device.
+
+## Key Capabilities
+
+- **App & VPN Credentials (`KeyChain`):** Pick installed certificates through the native Android KeyChain dialog (with optional host and port hints), or fetch an alias directly when it has been pre-granted by your EMM/MDM.
+- **Installed Trusted CAs (`AndroidCAStore`):** Browse and search User/MDM CA certificates separately from System Root CAs in the active profile.
+- **Deep X.509, EKU & Private OID Decoding:** Full ASN.1 decoding powered by Bouncy Castle, standard RFC 5280 extensions, Subject/Issuer attributes, IANA Private Enterprise Number vendor recognition, and search/filtering across every field and OID.
+- **Chain Verification Indicators:** Navigate Leaf → Intermediate → Root certificates and verify `SKI ↔ Issuer AKI` linkage as well as self-signed vs. self-issued status.
+- **Raw Inspection & Copy:** Tap any field to copy it to the clipboard, inspect raw PEM and DER hex representations, and expand/collapse sections as needed.
+- **Android Enterprise & MDM Aware:** Automatically detects Personal, Work Profile (Managed), and Fully Managed Device containers, detects `DISALLOW_CONFIG_CREDENTIALS`, provides 1-tap profile switching when installed in sibling profiles, and reads Managed App Configuration keys (`preconfigured_aliases`, `default_host`, `default_port`).
+
+## Main Takeaways
+
+- [x] **100% Offline** — Zero permissions requested (no `INTERNET` permission)
+- [x] **Ad-Free & Private** — No analytics, telemetry, ads, or persistent history
+- [x] **No Root Required** — Uses standard Android `KeyChain` and `AndroidCAStore` APIs (Android 9+)
+- [x] **Enterprise Ready** — Built for Personal, Work Profile (BYOD/COPE), and Fully Managed devices
+
+## Guides & Policies
+
+- [Local P12 Test Certificates](/en/local-p12-cert-creation-verification) — Create and verify self-signed PKCS#12 test certificates with custom EKU OIDs using OpenSSL.
+- [Privacy Policy](/en/privacy-policy) — Full GDPR, CCPA/CPRA, COPPA, and Google Play Data Safety disclosures.

@@ -1,0 +1,173 @@
+---
+title: Politique de Confidentialité
+description: Politique de Confidentialité de Certificate EKU & OID Viewer — application Android strictement hors ligne conforme au RGPD, CCPA/CPRA, COPPA et aux Règles pour les développeurs Google Play.
+---
+
+# Politique de Confidentialité
+
+**Date d'effet :** 20 décembre 2026
+**Dernière mise à jour :** 20 décembre 2026
+
+Cette Politique de Confidentialité explique comment **mobilutils** (« nous », « notre » ou « nos ») traite les informations relatives à l'application mobile **Certificate EKU & OID Viewer** (`io.github.mobilutils.cert_eku_oid_viewer`, l'« Application ») pour Android, distribuée via Google Play.
+
+Nous prenons la protection de votre vie privée très au sérieux. Cette Application est conçue comme un **inspecteur de certificats X.509 strictement hors ligne et côté client uniquement**. Elle ne demande **aucune autorisation Android** (y compris pas de permission `INTERNET`), ne stocke **aucune donnée persistante** sur votre appareil, et n'exploite **aucun serveur distant, outil d'analyse ou service de suivi tiers**.
+
+Cette Politique de Confidentialité est conforme aux réglementations suivantes :
+
+- Le **Règlement Général sur la Protection des Données (RGPD)** (Règlement (UE) 2016/679)
+- Le **California Consumer Privacy Act (CCPA)** / California Privacy Rights Act (CPRA)
+- La loi **Children's Online Privacy Protection Act (COPPA)** (15 U.S.C. § 6501 et seq.)
+- Les **Règles pour les développeurs Google Play** (Google Play Developer Program Policies), y compris la section Sécurité des Données
+- Les exigences de divulgation des **autorisations Android**
+
+Veuillez lire attentivement cette Politique de Confidentialité pour comprendre nos pratiques. En installant et en utilisant l'Application, vous acceptez les pratiques décrites dans cette politique.
+
+---
+
+## Introduction
+
+**Certificate EKU & OID Viewer** est un utilitaire de diagnostic en lecture seule développé par **mobilutils** permettant d'inspecter les certificats X.509 déjà installés sur un appareil Android, notamment :
+
+- **Certificats App & VPN (`KeyChain`)** — Inspecter les chaînes de certificats publiques sélectionnées via le sélecteur système ou pré-autorisées par un EMM/MDM
+- **Autorités de Certification de confiance (`AndroidCAStore`)** — Parcourir et rechercher les certificats CA Utilisateur/MDM et Système installés dans le profil actif
+- **Extended Key Usage (EKU), extensions & OID privés d'entreprise** — Décoder localement les extensions RFC 5280, les structures ASN.1 et les attributs Private Enterprise Number IANA (`1.3.6.1.4.1.<PEN>.*`) via Bouncy Castle
+- **Prise en charge d'Android Enterprise** — Détecter le type de profil (Personnel, Professionnel BYOD/COPE, Appareil entièrement géré) et appliquer les configurations gérées MDM éventuelles
+
+Tout le traitement s'effectue **exclusivement en mémoire sur votre appareil**.
+
+---
+
+## Informations consultées et traitées
+
+### Données traitées en mémoire uniquement sur l'appareil
+
+Lorsque vous utilisez activement l'Application, elle lit et décode les données suivantes **strictement en mémoire** pour les afficher localement à l'écran :
+
+| Type de donnée | Description | Utilisation |
+|---|---|---|
+| **Certificats X.509 publics (`KeyChain`)** | Chaîne de certificats publique (Sujet, Émetteur, SAN, EKU, extensions, empreintes, PEM/hexadécimal DER) pour un alias choisi via le sélecteur système ou pré-autorisé par votre EMM/MDM. **Les clés privées ne sont jamais consultées, lues ni exportées.** | Écran d'inspection des certificats |
+| **Certificats CA de confiance (`AndroidCAStore`)** | Certificats CA publics (Utilisateur/MDM et Système) installés dans le profil utilisateur ou professionnel actif. | Panneau des CA de confiance et écran de détail |
+| **Métadonnées de profil d'entreprise & MDM** | Mode de profil local (Personnel / Professionnel / Entièrement géré), disponibilité d'un profil associé (`CrossProfileApps`), indicateur de restriction `DISALLOW_CONFIG_CREDENTIALS`, et clés optionnelles de configuration gérée (`preconfigured_aliases`, `default_host`, `default_port`) poussées via `RestrictionsManager`. | Badges de profil, basculement de profil et raccourcis d'alias/indices |
+
+> **Important :** Aucune de ces données n'est transmise hors de votre appareil, enregistrée sur disque ou envoyée à mobilutils ou à un tiers.
+
+### Autorisations Android
+
+**Certificate EKU & OID Viewer ne demande aucune autorisation Android dans son manifeste ni à l'exécution.**
+
+En particulier, l'Application ne demande **pas** :
+
+- `android.permission.INTERNET` — Le système Android garantit une isolation réseau complète ; l'Application ne peut effectuer aucune requête réseau.
+- `android.permission.ACCESS_NETWORK_STATE` ni `ACCESS_WIFI_STATE`
+- `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` ni d'autorisations d'accès aux fichiers ou médias
+- Localisation (`ACCESS_COARSE_LOCATION` / `ACCESS_FINE_LOCATION`), caméra, microphone, contacts ou état du téléphone
+
+### Utilisation du presse-papiers (action explicite de l'utilisateur uniquement)
+
+Lorsque vous appuyez explicitement sur une action **Copier** (valeur de champ, OID, empreinte, PEM ou hexadécimal DER), l'Application copie le texte sélectionné dans le presse-papiers système Android à votre demande. L'Application ne lit jamais le contenu de votre presse-papiers.
+
+### Stockage local et sauvegardes
+
+L'Application ne stocke **aucune donnée utilisateur persistante, aucun historique de recherche, aucune base de données et aucun journal d'analyse** sur votre appareil :
+
+- **En mémoire uniquement :** Les détails des certificats décodés n'existent qu'en mémoire vive pendant que l'Application est ouverte et sont effacés dès que vous revenez à l'accueil ou fermez l'Application.
+- **Sauvegardes désactivées :** `android:allowBackup="false"` est défini dans le manifeste, et les fichiers `backup_rules.xml` et `data_extraction_rules.xml` excluent explicitement tous les domaines (`root`, `file`, `database`, `sharedpref`, `external`) des sauvegardes complètes, sauvegardes cloud et transferts d'appareil.
+
+---
+
+## Utilisation des informations
+
+Les informations lues par l'Application sont utilisées **uniquement** pour :
+
+- Décoder et afficher les chaînes de certificats X.509, attributs EKU, extensions et OID directement dans l'interface de l'Application
+- Vous permettre de parcourir et filtrer les CA de confiance installées dans le profil actif
+- Adapter l'interface aux conteneurs Android Enterprise (badges de profil professionnel, raccourcis de changement de profil, indices d'alias configurés par MDM)
+- Copier un champ ou une représentation encodée dans le presse-papiers lorsque vous touchez explicitement Copier
+
+---
+
+## Partage avec des tiers et SDK
+
+**Nous ne vendons, n'échangeons, ne louons, ne partageons ni ne divulguons aucune information personnelle ou donnée de certificat à des tiers.**
+
+> **Cette Application n'intègre aucun SDK tiers de publicité, d'analyse, de télémétrie ou de rapport de plantage.**
+>
+> L'Application ne contient ni Firebase Analytics/Crashlytics, ni AdMob, ni bibliothèque de suivi. La seule bibliothèque tierce embarquée est **Bouncy Castle** (`bcprov-jdk18on`), une bibliothèque cryptographique ASN.1/X.509 hors ligne utilisée exclusivement pour le décodage local.
+
+---
+
+## Conservation des données et sécurité
+
+- **Aucune conservation :** L'Application n'enregistrant aucun certificat inspecté sur le stockage et n'exploitant aucun serveur distant, aucune donnée inspectée n'est conservée après fermeture.
+- **Isolation réseau imposée par l'OS :** En l'absence de la permission `INTERNET`, Android empêche l'Application d'ouvrir toute connexion réseau sortante.
+- **Sandbox Android et exclusion des sauvegardes :** L'Application s'exécute dans le bac à sable standard d'Android avec les sauvegardes et transferts explicitement désactivés.
+- **Aucun accès aux clés privées :** L'Application appelle uniquement `KeyChain.getCertificateChain()` pour lire les certificats X.509 publics. Elle n'appelle jamais `KeyChain.getPrivateKey()`.
+- **Note sur le presse-papiers :** Si vous copiez le contenu d'un certificat dans le presse-papiers système, ce contenu y demeure jusqu'à ce qu'il soit écrasé ou effacé par vous ou le système d'exploitation.
+
+> **Remarque :** Bien que l'Application soit conçue pour réduire toute exposition en restant totalement hors ligne et sans état persistant, nous ne pouvons pas garantir la sécurité des données sur un appareil rooté, compromis ou accessible physiquement par un tiers non autorisé.
+
+---
+
+## Confidentialité des enfants
+
+L'Application n'est **pas destinée aux enfants de moins de 13 ans** et ne collecte, ne stocke ni ne sollicite sciemment d'informations personnelles auprès d'enfants de moins de 13 ans (ou de l'âge minimum applicable dans votre juridiction). Nous respectons :
+
+- La loi **Children's Online Privacy Protection Act (COPPA)** (15 U.S.C. § 6501 et seq.)
+- Les **Règles pour les développeurs Google Play relatives aux familles**
+- L'article 8 du **Règlement Général sur la Protection des Données (RGPD)**
+
+Si vous êtes parent ou tuteur et avez des préoccupations concernant la confidentialité liées à cette Application, veuillez nous contacter via [GitHub Issues](https://github.com/mobilutils/cert-eku-oid-viewer/issues).
+
+---
+
+## Vos droits
+
+En vertu des lois applicables en matière de protection des données — notamment le **RGPD** (Espace économique européen) et le **CCPA / CPRA** (Californie) — vous pouvez disposer de droits d'accès, d'effacement, de limitation, de portabilité, d'opposition, d'opposition à la vente et de non-discrimination.
+
+Étant donné que **Certificate EKU & OID Viewer ne collecte, ne stocke, ne transmet ni ne vend aucune donnée personnelle** — ni localement ni sur des serveurs distants — nous ne détenons aucune information personnelle vous concernant à consulter, exporter ou supprimer.
+
+- **Pour effacer l'état en mémoire :** Fermez ou forcez l'arrêt de l'Application.
+- **Pour révoquer les autorisations d'alias KeyChain ou supprimer des certificats :** Gérez les identifiants dans les paramètres système Android (`Paramètres → Sécurité et confidentialité → Plus de paramètres de sécurité → Chiffrement et identifiants`) ou via l'EMM/MDM de votre organisation.
+- **Pour supprimer l'Application :** Désinstallez-la depuis votre appareil.
+
+**Ne pas vendre mes informations (CCPA) :** Nous ne vendons aucune information personnelle. Aucune démarche d'opposition n'est nécessaire.
+
+---
+
+## Modifications de cette Politique de Confidentialité
+
+Nous pouvons mettre à jour cette Politique de Confidentialité de temps à autre afin de refléter l'évolution de l'Application, des exigences légales ou des règles Google Play. En cas de modification :
+
+- Nous mettrons à jour la date de **« Dernière mise à jour »** en haut de cette page.
+- Les modifications entrent en vigueur dès leur publication sur cette page.
+- Votre utilisation continue de l'Application après publication vaut acceptation de la politique mise à jour.
+
+---
+
+## Section Sécurité des données Google Play
+
+Conformément aux exigences du **formulaire Sécurité des données de Google Play**, nous déclarons les éléments suivants :
+
+| Catégorie | Déclaration |
+|---|---|
+| **Données partagées avec des tiers** | **Aucune donnée partagée** — Cette Application ne partage aucune donnée avec des tiers. |
+| **Données collectées** | **Aucune donnée collectée** — Aucune donnée ne quitte l'appareil. L'Application ne dispose d'aucune autorisation réseau (`INTERNET` n'est pas demandée). |
+| **Traitement sur l'appareil** | Les certificats X.509 publics et métadonnées de profil d'entreprise sont lus strictement en mémoire lors de l'utilisation et ne sont jamais écrits sur le disque. |
+| **Pratiques de sécurité** | Zéro autorisation Android demandée ; aucun serveur distant ; `android:allowBackup="false"` ; sauvegardes cloud et transferts d'appareil exclus ; aucun SDK tiers de suivi/analyse. |
+| **Conservation et suppression** | Aucune donnée utilisateur n'est conservée ni stockée par l'Application. La fermeture efface tout état en mémoire. |
+| **Données chiffrées en transit** | Non applicable — Aucune donnée n'est transmise sur le réseau. |
+
+---
+
+## Nous contacter
+
+Si vous avez des questions, préoccupations ou demandes concernant cette Politique de Confidentialité ou nos pratiques en matière de données, veuillez nous contacter via GitHub :
+
+- **Dépôt GitHub :** [github.com/mobilutils/cert-eku-oid-viewer](https://github.com/mobilutils/cert-eku-oid-viewer)
+- **Issues GitHub :** [github.com/mobilutils/cert-eku-oid-viewer/issues](https://github.com/mobilutils/cert-eku-oid-viewer/issues)
+
+Nous nous efforçons de répondre aux demandes liées à la confidentialité dans un délai raisonnable (généralement sous 30 jours).
+
+---
+
+**mobilutils** — 20 décembre 2026

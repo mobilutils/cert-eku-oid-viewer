@@ -1,0 +1,40 @@
+---
+title: Introduction
+description: Inspecteur de certificats X.509 Android hors ligne et sans publicité pour les Extended Key Usage (EKU), chaînes de certification et OID privés d'entreprise dans KeyChain et AndroidCAStore.
+---
+
+# Certificate EKU & OID Viewer
+
+**Certificate EKU & OID Viewer** est un utilitaire Android léger et strictement hors ligne développé par **mobilutils** pour inspecter les certificats X.509, les chaînes de certification complètes, les attributs Extended Key Usage (EKU) et les OID ASN.1 personnalisés ou d'entreprise (PEN) directement sur l'appareil.
+
+## Pourquoi cette application existe
+
+Le dépannage de l'authentification client TLS/mTLS, du Wi-Fi 802.1X, des VPN et des déploiements PKI EMM/MDM sur Android est souvent difficile. Les écrans intégrés d'Android n'affichent que les champs de base (sujet, dates de validité) et masquent des informations essentielles telles que :
+
+- Les OID Extended Key Usage (EKU) et les indicateurs d'extensions critiques
+- Les extensions propriétaires et les numéros d'entreprise privés IANA (`1.3.6.1.4.1.<PEN>.*`)
+- La structure complète de la chaîne de certification (feuille, intermédiaire, racine) et le lien SKI/AKI
+- L'emplacement du certificat entre le profil Personnel, le Profil Professionnel (BYOD/COPE) ou `AndroidCAStore`
+
+Cette application respecte les standards Android : elle fonctionne sur des **appareils non rootés** (Android 9 / API 28+), ne demande **aucune autorisation** (ni Internet, ni stockage), ne contient **aucune publicité ni SDK de suivi**, et traite l'ensemble des données exclusivement en mémoire sur votre appareil.
+
+## Fonctionnalités principales
+
+- **Certificats App & VPN (`KeyChain`) :** Sélectionnez les certificats installés via la boîte de dialogue native Android KeyChain (avec indices d'hôte et de port optionnels), ou chargez directement un alias lorsqu'il a été pré-autorisé par votre EMM/MDM.
+- **Autorités de Certification de confiance (`AndroidCAStore`) :** Parcourez et recherchez séparément les CA Utilisateur/MDM et les CA Système installées dans le profil actif.
+- **Décodage approfondi X.509, EKU & OID privés :** Décodage ASN.1 complet basé sur Bouncy Castle, extensions standard RFC 5280, attributs Sujet/Émetteur, identification des éditeurs via les numéros d'entreprise privés IANA (PEN), et recherche/filtrage sur tous les champs et OID.
+- **Indicateurs de vérification de chaîne :** Naviguez entre les certificats Feuille → Intermédiaire → Racine et vérifiez le lien `SKI ↔ AKI émetteur` ainsi que le statut auto-signé vs. auto-émis.
+- **Inspection brute & copie :** Touchez un champ pour le copier dans le presse-papiers, consultez les formats bruts PEM et hexadécimal DER, et dépliez/repliez les sections à la demande.
+- **Compatible Android Enterprise & MDM :** Détecte automatiquement les conteneurs Personnel, Profil Professionnel (géré) et Appareil entièrement géré, détecte la restriction `DISALLOW_CONFIG_CREDENTIALS`, propose un basculement de profil en un geste lorsqu'elle est installée dans les deux profils, et lit les clés de configuration gérée MDM (`preconfigured_aliases`, `default_host`, `default_port`).
+
+## Points essentiels
+
+- [x] **100 % hors ligne** — Aucune autorisation demandée (pas de permission `INTERNET`)
+- [x] **Sans publicité & respectueux de la vie privée** — Aucune analyse, télémétrie, publicité ou historique persistant
+- [x] **Sans root** — Utilise uniquement les API Android standard `KeyChain` et `AndroidCAStore` (Android 9+)
+- [x] **Prêt pour l'entreprise** — Conçu pour les profils Personnel, Professionnel (BYOD/COPE) et appareils entièrement gérés
+
+## Guides & Politiques
+
+- [Certificats P12 de Test](/fr/local-p12-cert-creation-verification) — Créer et vérifier des certificats PKCS#12 auto-signés avec des OID EKU personnalisés via OpenSSL.
+- [Politique de Confidentialité](/fr/privacy-policy) — Informations complètes RGPD, CCPA/CPRA, COPPA et Sécurité des données Google Play.

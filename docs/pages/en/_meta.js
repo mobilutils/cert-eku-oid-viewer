@@ -1,0 +1,14 @@
+export default {
+    index: 'Introduction',
+    'local-p12-cert-creation-verification': 'Local P12 Test Certificates',
+    '--about': {
+        type: 'separator',
+        title: 'About',
+    },
+    'privacy-policy': 'Privacy Policy',
+    github: {
+        title: 'GitHub',
+        href: 'https://github.com/mobilutils/cert-eku-oid-viewer',
+        newWindow: true,
+    },
+}

@@ -1,8 +1,17 @@
+---
+title: Local P12 Test Certificates
+description: Guide for creating and verifying self-signed PKCS#12 (.p12) certificates with Extended Key Usage (EKU) OIDs using OpenSSL for local Android testing.
+---
+
 # Local P12 Certificate Creation & Verification
+
+Use this guide to generate self-signed PKCS#12 (`.p12`) test certificates containing Extended Key Usage (EKU) OIDs for testing inside **Certificate EKU & OID Viewer**.
 
 ## Creating a Self-Signed PKCS#12 Certificate with Extended Key Usage
 
-### 1. Create an OpenSSL config file
+### Create an OpenSSL config file
+
+Save the following as `openssl.cnf`:
 
 ```ini
 [req]
@@ -19,7 +28,7 @@ extendedKeyUsage = anyExtendedKeyUsage
 extendedKeyUsage = 2.5.29.37.0
 ```
 
-### 2. Generate the self-signed certificate
+### Generate the self-signed certificate
 
 ```bash
 openssl req -x509 \
@@ -31,7 +40,7 @@ openssl req -x509 \
   -subj "/CN=your@email.com"
 ```
 
-### 3. Bundle into PKCS#12
+### Bundle into PKCS#12
 
 ```bash
 openssl pkcs12 -export \
@@ -40,7 +49,7 @@ openssl pkcs12 -export \
   -passout pass:yourpassword
 ```
 
-### 4. Clean up temporary files
+### Clean up temporary files
 
 ```bash
 rm key.pem cert.pem openssl.cnf
@@ -57,9 +66,9 @@ openssl pkcs12 -in certificate.p12 -passin pass:yourpassword -nokeys -clcerts 2>
 Key things to verify in the output:
 
 | Field | Expected Value |
-|-------|---------------|
-| `Issuer` | Matches `CN` you set |
-| `Subject` | Matches `CN` you set |
+|-------|----------------|
+| `Issuer` | Matches the `CN` you set |
+| `Subject` | Matches the `CN` you set |
 | `Not After` | Valid until your target date |
 | `X509v3 Extended Key Usage` | `Any Extended Key Usage` |
 | `Signature Algorithm` | e.g. `ecdsa-with-SHA256` |

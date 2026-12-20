@@ -54,9 +54,9 @@ docs/content/available-features/template.md
 
 # -- QWEN RELATED ---------------------------------------------------------------
 .qwen/
-node_modules/
-package.json
-package-lock.json
+/node_modules/
+/package.json
+/package-lock.json
 QWEN.md
 
 # -- NEXTRA RELATED ----------------------------------------------------------------------
