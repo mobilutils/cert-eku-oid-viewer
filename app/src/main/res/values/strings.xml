@@ -21,6 +21,10 @@
     <string name="action_copy_field">Copy %1$s</string>
     <string name="action_show_more">Show full value</string>
     <string name="action_show_less">Show less</string>
+    <string name="action_show_hex">SHOW HEX (%1$d B)</string>
+    <string name="action_hide_hex">HIDE HEX</string>
+    <string name="action_copy_hex">COPY HEX</string>
+    <string name="action_copy_short">COPY</string>
     <string name="action_expand_section">Expand %1$s</string>
     <string name="action_collapse_section">Collapse %1$s</string>
     <string name="action_close">Close</string>
@@ -51,12 +55,19 @@
     <string name="copy_failed">Failed to copy: %1$s</string>
 
     <!-- Detail screen & sections -->
-    <string name="search_oids_placeholder">Filter by OID, extension name, or value…</string>
+    <string name="search_oids_placeholder">Filter by name, OID, fingerprint, or value…</string>
+    <string name="summary_issued_by">Issued by %1$s</string>
+    <string name="summary_copy_select_hint">Tap a field to copy · long-press to select</string>
+    <plurals name="summary_private_oids_chip">
+        <item quantity="one">%1$d Private OID</item>
+        <item quantity="other">%1$d Private OIDs</item>
+    </plurals>
     <string name="section_identity">Identity &amp; Subject Attributes</string>
     <string name="section_validity">Validity &amp; Chain Status</string>
-    <string name="section_cryptography">Cryptography &amp; Raw Formats</string>
+    <string name="section_cryptography">Cryptography</string>
     <string name="section_standard_extensions">Decoded Standard Extensions</string>
-    <string name="section_all_extensions">All Extensions &amp; OIDs (%1$d)</string>
+    <string name="section_all_extensions">All Extensions &amp; OIDs</string>
+    <string name="section_raw">Raw (PEM / DER)</string>
     <string name="no_matching_fields">No attributes or extensions match \"%1$s\".</string>
 
     <!-- Badges & status -->
