@@ -1,0 +1,187 @@
+/* docs/styles/mermaid.css */
+
+.mermaid-wrapper {
+    position: relative;
+    margin: 1.5rem 0;
+    padding: 2.25rem 1rem 1rem;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 8px;
+    background: rgba(128, 128, 128, 0.04);
+}
+
+.mermaid-inline {
+    overflow-x: auto;
+    text-align: center;
+}
+
+.mermaid-inline svg {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+}
+
+.mermaid-expand-btn {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.6rem;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.9);
+    color: #1f2937;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.25;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mermaid-expand-btn:hover:not(:disabled) {
+    background: #f3f4f6;
+    border-color: rgba(128, 128, 128, 0.6);
+}
+
+.mermaid-expand-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+html.dark .mermaid-expand-btn {
+    background: rgba(31, 41, 55, 0.9);
+    color: #f3f4f6;
+    border-color: rgba(156, 163, 175, 0.35);
+}
+
+html.dark .mermaid-expand-btn:hover:not(:disabled) {
+    background: rgba(55, 65, 81, 0.95);
+    border-color: rgba(156, 163, 175, 0.6);
+}
+
+/* Native <dialog>: scope display to [open] so closed state is preserved */
+.mermaid-dialog {
+    width: min(94vw, 1400px);
+    height: min(88vh, 920px);
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 12px;
+    background: #ffffff;
+    color: #111827;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+}
+
+html.dark .mermaid-dialog {
+    background: #111827;
+    color: #f9fafb;
+    border-color: rgba(156, 163, 175, 0.3);
+}
+
+.mermaid-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.mermaid-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+.mermaid-dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+}
+
+.mermaid-dialog-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    flex-shrink: 0;
+}
+
+.mermaid-dialog-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.mermaid-ctrl-btn {
+    padding: 0.3rem 0.65rem;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.mermaid-ctrl-btn:hover {
+    background: rgba(128, 128, 128, 0.12);
+}
+
+.mermaid-close-btn {
+    font-weight: 600;
+}
+
+.mermaid-zoom-readout {
+    min-width: 3.25rem;
+    text-align: center;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.mermaid-dialog-viewport {
+    flex: 1 1 auto;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.mermaid-dialog-viewport.is-dragging {
+    cursor: grabbing;
+}
+
+.mermaid-dialog-canvas {
+    transform-origin: center center;
+    transition: transform 0.08s ease-out;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+}
+
+.mermaid-dialog-viewport.is-dragging .mermaid-dialog-canvas {
+    transition: none;
+}
+
+.mermaid-dialog-canvas svg {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+}
+
+.mermaid-dialog-hint {
+    padding: 0.4rem 0.9rem;
+    border-top: 1px solid rgba(128, 128, 128, 0.2);
+    font-size: 12px;
+    text-align: center;
+    opacity: 0.7;
+    flex-shrink: 0;
+}

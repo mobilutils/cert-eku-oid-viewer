@@ -1,0 +1,110 @@
+---
+title: Possibilités de signature et publication
+description: Guide pédagogique sur la signature APK/AAB Android, les clés Google Play App Signing, les mises à jour croisées GitHub Releases et Google Play, l'analyse de risques et les options CI.
+---
+
+# Possibilités de signature et publication
+
+Ce guide explique le fonctionnement de la signature d'application Android lorsque vous souhaitez distribuer **Certificate EKU & OID Viewer** à la fois sur **GitHub Releases** et sur le **Google Play Store**, et comment choisir une stratégie de publication automatisée sécurisée.
+
+> **Avis de sécurité :** Cette documentation ne contient volontairement aucun secret, mot de passe, clé privée, empreinte, identifiant de compte ni chemin local. Remplacez toujours les espaces réservés (tels que `<your-keystore-alias>`) par vos propres valeurs conservées localement de manière sécurisée ou dans des secrets CI protégés.
+
+## Objectifs
+
+Une stratégie de publication double canal vise deux objectifs simultanés :
+
+- Permettre aux utilisateurs d'installer un `.apk` signé depuis **GitHub Releases** puis de mettre à jour directement depuis le **Google Play Store** (et inversement) sans désinstaller l'application ni perdre leurs données.
+- Permettre à l'intégration continue (CI) de compiler et téléverser un `.aab` signé sur le **Google Play Store**, tout en publiant l'`.apk` correspondant sur **GitHub Releases**.
+
+## Comprendre les formats de paquets
+
+| Format | Destinataire | Installation directe possible ? | Rôle |
+| :--- | :--- | :--- | :--- |
+| **`.aab`** (Android App Bundle) | Google Play Console | Non | Téléversé sur Google Play, qui génère et signe des APK optimisés pour chaque appareil. |
+| **`.apk`** (Android Package) | Utilisateurs finaux (sideloading) | Oui | Joint à GitHub Releases pour une installation ou mise à jour directe sur Android. |
+
+## Prérequis fondamental : une clé de signature identique
+
+Un `.apk` publié sur GitHub peut mettre à jour une installation Google Play — et inversement — **uniquement si les trois conditions suivantes sont réunies** :
+
+1. Les deux APK sont signés avec la **même clé de signature d'application (App Signing Key)**.
+2. Les deux partagent exactement le même `applicationId` (`io.github.mobilutils.cert_eku_oid_viewer`).
+3. La mise à jour possède un `versionCode` supérieur ou égal (Android bloque tout retour arrière, quelle que soit la signature).
+
+### Les deux clés de Google Play App Signing
+
+Google Play App Signing (obligatoire pour les nouvelles applications `.aab`) sépare votre identité en **deux clés distinctes** :
+
+| Clé | Rôle | Impact en cas de perte ou fuite | Remplaçable ? |
+| :--- | :--- | :--- | :--- |
+| **App Signing Key** (clé de signature d'application) | Signe les fichiers `.apk` réellement installés sur les appareils des utilisateurs. | **Critique / Permanent.** Quiconque la détient peut signer des mises à jour malveillantes acceptées par tous les utilisateurs. | Ne peut pas être librement révoquée sur les appareils déjà installés sans rotation de clé (ou abandon de l'`applicationId`). |
+| **Upload Key** (clé d'envoi) | Prouve uniquement votre identité lors du téléversement d'un `.aab` dans Play Console. | **Faible.** Ne permet pas à elle seule de signer une mise à jour acceptée par les appareils. | Oui — le support Google peut la révoquer et la réinitialiser sans aucun impact pour les utilisateurs. |
+
+```mermaid
+flowchart LR
+    Dev["Build CI / Local"] -->|"Signé avec l'Upload Key"| AAB["app-release.aab"]
+    AAB -->|"Vérifie l'Upload Key"| Play["Google Play App Signing"]
+    Offline["App Signing Key (Sauvegarde hors ligne)"] -.->|"Importée une fois via pepk.jar"| Play
+    Play -->|"Signe avec l'App Signing Key"| Split["Split APKs Play Store"]
+    Play -->|"Signe avec l'App Signing Key"| Univ["APK universel (GitHub Releases)"]
+    Split <-->|"Même clé + appId + versionCode >= installé"| Univ
+```
+
+Un `.apk` signé uniquement avec votre **Upload Key** **échouera** à mettre à jour une installation Google Play (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
+
+> **Conseil pour une nouvelle application non publiée :** Lors de l'inscription initiale à Play App Signing, choisissez **« Exporter et importer une clé depuis un keystore Java »** (via l'outil Google `pepk.jar`) afin que Google utilise une clé que *vous* avez générée et sauvegardée hors ligne comme App Signing Key. Si Google génère la clé à votre place, vous ne pourrez **jamais** exporter sa clé privée.
+
+## Points d'attention pratiques
+
+- **`versionCode` unique et strictement croissant :** Conservez une numérotation `versionCode` partagée entre GitHub Releases et Google Play. Les mises à jour croisées ne fonctionnent que vers l'avant (`nouveau versionCode >= versionCode installé`).
+- **Split APKs vs. APK universel :** Google Play distribue des split APKs par défaut, tandis que GitHub Releases propose un APK universel. Installer un APK universel signé avec la même clé par-dessus un split install fonctionne sur Android moderne (`minSdk = 28`), et Play Store met à jour normalement dès qu'un `versionCode` supérieur est disponible. Testez toujours les deux sens sur un appareil physique.
+- **Mises à jour automatiques Play Store :** Une application installée manuellement avec la même signature que le Play Store peut être prise en charge et mise à jour par Play Store dès qu'une version supérieure y est publiée. Selon la version d'Android, du Play Store, du compte ou de la région, un message sur la source d'installation peut s'afficher.
+
+## Analyse de risques : stocker l'App Signing Key en CI
+
+### Impact en cas de fuite — Élevé
+
+Si un attaquant obtient l'**App Signing Key** :
+
+- Il peut signer un APK malveillant avec `io.github.mobilutils.cert_eku_oid_viewer` et un `versionCode` plus élevé.
+- Android considérera cet APK comme une mise à jour légitime pour les utilisateurs Play Store comme GitHub, avec accès complet aux données et autorisations de l'application.
+- Les appareils existants continuent de faire confiance à cette clé jusqu'à une mise à jour de rotation ou l'abandon de l'`applicationId`.
+
+### Probabilité — Faible si verrouillé, modérée si négligé
+
+GitHub chiffre les secrets au repos et les masque dans les journaux. Le risque réaliste est une **exposition CI / chaîne logistique (supply chain)** :
+
+- Une GitHub Action tierce compromise exécutée dans le même job lisant les variables d'environnement ou le fichier keystore décodé.
+- Des déclencheurs dangereux (comme `pull_request_target`) exécutant du code non fiable avec accès aux secrets.
+- Un téléversement d'artefact trop large embarquant accidentellement un fichier keystore.
+- Un compte mainteneur compromis poussant un workflow modifié pour exfiltrer les secrets.
+
+### Mesures d'atténuation essentielles
+
+1. Stocker les secrets de signature dans un **GitHub Environment protégé** (par exemple `production`) avec **Required reviewers** et restreindre les déploiements aux tags `v*`.
+2. Isoler la compilation et la signature dans un job dédié sans **aucune action tierce communautaire** (uniquement des actions officielles et Gradle), épinglées à leur SHA de commit complet (40 caractères).
+3. Placer tout fichier temporaire (keystore ou identifiants) dans le répertoire temporaire du runner (hors de l'espace de travail du dépôt) avec des permissions restrictives, puis le supprimer dans une étape `if: always()`.
+
+## Comparaison des deux options d'implémentation
+
+| Critère | Option 1 : App Signing Key dans GitHub Secrets | Option 2 : Upload Key seule en CI + téléchargement API Play |
+| :--- | :--- | :--- |
+| **Fonctionnement** | Vous générez le keystore localement (avec sauvegarde hors ligne), l'importez dans Play Console via `pepk.jar` comme App Signing Key, et la CI signe à la fois l'`.apk` et l'`.aab`. | L'App Signing Key reste **strictement hors ligne** (importée une fois dans Play via `pepk.jar` comme sauvegarde). Seule une **Upload Key** distincte est placée en CI. La CI téléverse l'`.aab` sur Play, puis télécharge l'`.apk` universel signé par Google via l'API `generatedApks` pour GitHub Releases. |
+| **Impact d'une compromission CI** | Élevé — expose l'App Signing Key permanente. | Faible — n'expose que l'Upload Key remplaçable ; les utilisateurs installés ne sont pas affectés. |
+| **Dépendance à Google Play** | Indépendante — GitHub Releases fonctionne même si Play Console est incomplet ou qu'un envoi est bloqué. | Dépendante — GitHub Releases attend que l'envoi Play réussisse et génère l'APK universel. |
+| **Prérequis Play Console initial** | Permet de publier des APK sur GitHub avant même la création sur Play Console. | Nécessite de créer l'application et d'envoyer le tout premier `.aab` manuellement une fois dans Play Console avant d'utiliser l'API. |
+| **Posture supply chain** | Bonne si renforcée par isolation stricte et Environment protégé. | Optimale — l'identité permanente n'entre jamais en CI. |
+
+## Approche retenue pour ce projet
+
+Ce projet retient l'**Option 2 (Upload Key en CI + APK universel signé par Play)** afin de minimiser le risque sur la clé permanente tout en garantissant des mises à jour croisées transparentes entre Google Play et GitHub Releases :
+
+- **App Signing Key :** Conservée **100 % hors ligne** (stockage froid / secours d'urgence uniquement — jamais dans GitHub Secrets).
+- **Upload Key :** Stockée uniquement dans un GitHub Environment `production` protégé et utilisée exclusivement dans le job de build isolé.
+- **Canal Play Store :** `production` par défaut (modifiable via `workflow_dispatch`), avec repli automatique en statut `draft` tant que la fiche initiale Play Console est en brouillon.
+- **Déclenchement et validation :** Push d'un tag `v*` protégé (ou `workflow_dispatch` manuel), soumis à l'approbation **Required reviewers** sur l'Environment `production`.
+- **Authentification API Play :** Secret JSON d'un compte de service limité à cette application dans l'Environment `production` dans un premier temps, avec une migration prévue vers GCP Workload Identity Federation (OIDC) sans clé statique.
+
+## Étape suivante
+
+Prêt à mettre en place le pipeline ? Passez au [Guide d'implémentation des releases](/fr/android-playstore/release-implementation-guide).

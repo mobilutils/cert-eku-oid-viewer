@@ -1,4 +1,11 @@
+import path from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import nextra from 'nextra'
+
+const require = createRequire(import.meta.url)
+const dirname = path.dirname(fileURLToPath(import.meta.url))
+const mermaidComponentPath = require.resolve('@theguild/remark-mermaid/mermaid')
 
 const withNextra = nextra({
     theme: 'nextra-theme-docs',
@@ -17,4 +24,9 @@ export default withNextra({
     // Expose BASE_PATH to client-side code (components/Img.jsx, LocaleSwitcher.jsx).
     // Without this block `process.env.BASE_PATH` is undefined in the browser bundle.
     env: { BASE_PATH },
+    webpack(config) {
+        // Swap Nextra's default Mermaid renderer with our expandable dialog viewer
+        config.resolve.alias[mermaidComponentPath] = path.resolve(dirname, 'components/Mermaid.jsx')
+        return config
+    },
 })

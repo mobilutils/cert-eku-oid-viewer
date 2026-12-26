@@ -1,6 +1,7 @@
 // docs/pages/_app.jsx
 import LocaleSwitcher from '../components/LocaleSwitcher'
 import '../styles/switcher.css'
+import '../styles/mermaid.css'
 
 export default function NextraApp({ Component, pageProps }) {
     return (

@@ -1,6 +1,12 @@
 export default {
     index: 'Introduction',
     'local-p12-cert-creation-verification': 'Local P12 Test Certificates',
+    'android-playstore': {
+        title: 'Android / Playstore',
+        theme: {
+            collapsed: true,
+        },
+    },
     '--about': {
         type: 'separator',
         title: 'About',
