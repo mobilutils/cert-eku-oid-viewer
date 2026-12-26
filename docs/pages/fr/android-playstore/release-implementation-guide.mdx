@@ -1,0 +1,190 @@
+---
+title: Guide d'implémentation des releases
+description: Guide étape par étape pour implémenter la signature et la publication Android automatisées avec une Upload Key dans GitHub Actions, l'API Google Play et la vérification de l'APK universel signé par Play.
+---
+
+# Guide d'implémentation des releases
+
+Ce guide pas à pas traduit l'**Option 2** (présentée dans [Possibilités de signature et publication](/fr/android-playstore/signing-and-publishing-overview)) en une implémentation concrète à suivre pour **Certificate EKU & OID Viewer**.
+
+> **Aucun secret ni chemin local :** Ne commitez jamais de keystore, mot de passe, clé de compte de service ni chemin propre à votre machine. Tous les exemples ci-dessous utilisent des espaces réservés et des variables d'environnement.
+
+## Vue d'ensemble de l'architecture
+
+```mermaid
+flowchart LR
+    Tag["Push Tag v* (ou workflow_dispatch)"] --> Gate["Environment protégé 'production' (Règle tag + Required Reviewer)"]
+    Gate --> Job1["Job 1 : build-aab (Actions officielles uniquement, SHA épinglés)"]
+    Job1 -->|"app-release.aab + mapping.txt (sans keystore)"| Job2["Job 2 : publish-release"]
+    Job2 -->|"1. Envoi .aab + mapping.txt"| Play["API Google Play (canal production, repli draft)"]
+    Play -->|"2. Polling & téléchargement generatedUniversalApk"| Job2
+    Job2 -->|"3. Vérif App Signing SHA-256 + sha256sum"| GH["GitHub Release (.apk + .apk.sha256)"]
+```
+
+## Résumé des décisions
+
+| Domaine | Décision |
+| :--- | :--- |
+| Stratégie de signature | **Option 2** — L'App Signing Key reste strictement hors ligne ; la CI ne détient que l'Upload Key. |
+| Canal Play par défaut | `production` (modifiable via `workflow_dispatch`), avec repli automatique sur `status: "draft"` si l'application est encore en brouillon. |
+| Déclencheur | Push d'un tag `v*` protégé, ou déclenchement manuel `workflow_dispatch` avec paramètres explicites. |
+| Validation humaine | GitHub Environment `production` protégé avec **Required reviewers**. |
+| Auth API Play | Compte de service JSON limité à l'app dans un premier temps ; migration vers GCP Workload Identity Federation (OIDC) prévue ultérieurement. |
+
+## Refactoring de la signature Gradle
+
+Mettez à jour `app/build.gradle.kts` afin que la signature de release fonctionne aussi bien en CI qu'en local **sans** casser les tâches non signées (debug, lint, tests unitaires).
+
+### Modifications à effectuer
+
+1. Résoudre les quatre paramètres de signature par ordre de priorité :
+   - **Variables d'environnement CI :**
+     - `UPLOAD_KEYSTORE_PATH`
+     - `UPLOAD_STORE_PASSWORD`
+     - `UPLOAD_KEY_ALIAS`
+     - `UPLOAD_KEY_PASSWORD`
+   - **Fichier local `keystore.properties` non suivi par Git :**
+     - `storeFile`
+     - `storePassword`
+     - `keyAlias`
+     - `keyPassword`
+2. Configurer `signingConfigs.create("release")` et l'attacher à `buildTypes.release` **uniquement lorsque les quatre valeurs sont présentes et que le fichier keystore existe**.
+   - Supprimer tout chemin local codé en dur, tout alias codé en dur, tout bloc `buildTypes` dupliqué et tout cast non-null fragile (`as String`).
+   - Vérifier que `./gradlew testDebugUnitTest lintDebug assembleDebug` réussit sans aucun secret de signature.
+3. Ajouter un modèle suivi `keystore.properties.example` contenant uniquement des espaces réservés :
+
+```properties
+# Copier vers keystore.properties (ignoré par Git) et renseigner vos valeurs locales.
+storeFile=<chemin-vers-votre-upload-keystore>
+storePassword=<votre-mot-de-passe-store>
+keyAlias=<votre-alias-upload>
+keyPassword=<votre-mot-de-passe-cle>
+```
+
+4. Vérifier que `keystore.properties`, `*.jks` et `*.keystore` restent exclus dans `.gitignore`.
+
+## CI non privilégiée pour PR et branche main
+
+Créez `.github/workflows/ci.yml` pour la vérification continue des pull requests et des pushes sur `main`.
+
+- **Déclencheurs :** `pull_request` et `push` sur `main`.
+- **Permissions :** `permissions: contents: read` au niveau global.
+- **Secrets / Environments :** **Aucun** — ce workflow ne doit jamais accéder aux secrets de signature ni à l'Environment `production`.
+- **Actions :** Épingler chaque action à son **SHA de commit complet (40 caractères)** :
+  - `actions/checkout`
+  - `actions/setup-java` (Temurin JDK 17)
+  - `gradle/actions/setup-gradle`
+- **Vérifications :** Exécuter `./gradlew testDebugUnitTest lintDebug assembleDebug`.
+
+## Script d'envoi Play et de récupération d'APK universel
+
+Pour éviter l'exposition supply chain liée aux GitHub Actions tierces communautaires, implémentez un petit script Python auditable (`scripts/play_release.py`) accompagné de dépendances épinglées par empreinte (`scripts/requirements.txt` fixant `google-api-python-client` et `google-auth`).
+
+### Responsabilités du script
+
+1. **S'authentifier** avec la portée `https://www.googleapis.com/auth/androidpublisher` via `GOOGLE_APPLICATION_CREDENTIALS` (pointant vers un fichier temporaire hors workspace, supprimé via `if: always()`).
+2. **Ouvrir une session d'édition** (`edits.insert`) pour `io.github.mobilutils.cert_eku_oid_viewer`.
+3. **Téléverser le bundle** (`edits.bundles.upload`) et vérifier que le `versionCode` retourné correspond à celui attendu.
+4. **Téléverser les mappings R8/ProGuard** (`edits.deobfuscationfiles.upload`, type `proguard`) pour la symbolisation des crashs et ANR.
+5. **Assigner la release au canal cible** (`production` par défaut, configurable via paramètre) :
+   - Tenter `status: "completed"` en premier (sauf si `draft` est explicitement demandé).
+   - **Résilience aux applications en brouillon :** Si Google Play refuse `completed` parce que la publication initiale n'est pas encore en ligne (`Only releases with status draft may be created on draft app`), réessayer avec `status: "draft"` et écrire un avis clair dans `$GITHUB_STEP_SUMMARY` afin d'attendre une activation en un clic dans Play Console sans faire échouer le pipeline.
+6. **Valider la session d'édition** (`edits.commit`).
+7. **Récupérer l'APK universel signé par Play :** interroger `generatedApks.list(packageName, versionCode)` avec backoff exponentiel (jusqu'à 5 minutes) jusqu'à ce que `generatedUniversalApk.downloadId` soit prêt, puis télécharger le fichier via `generatedApks.download`.
+
+## Workflow de release isolé
+
+Créez `.github/workflows/release.yml` en séparant strictement les responsabilités en deux jobs.
+
+### Déclencheurs et permissions globales
+
+- **Déclencheurs :**
+  - `push` sur les tags `v*`
+  - `workflow_dispatch` avec les entrées :
+    - `tag` (tag de release à compiler et publier)
+    - `track` (par défaut `production`)
+    - `release_status` (par défaut `auto`)
+- **Permissions globales :** `permissions: contents: read` (moindre privilège).
+
+### Job : `build-aab`
+
+S'exécute dans `environment: production`.
+
+- **Vérification préalable du tag :** Vérifier que le tag `v<X.Y>` correspond à `versionName = "<X.Y>"` dans `app/build.gradle.kts` avant de compiler.
+- **Actions officielles uniquement (épinglées par SHA) :** `actions/checkout`, `actions/setup-java` (JDK 17), `gradle/actions/setup-gradle` et `actions/upload-artifact`. Aucune action tierce communautaire.
+- **Gestion éphémère du keystore :**
+  - Décoder `UPLOAD_KEYSTORE_BASE64` dans le répertoire temporaire du runner (`$RUNNER_TEMP`) avec des permissions restrictives (`chmod 600`), hors de `$GITHUB_WORKSPACE`.
+  - Passer `UPLOAD_KEYSTORE_PATH` et les secrets associés uniquement à `./gradlew bundleRelease --no-daemon`.
+  - Supprimer le keystore décodé dans une étape `if: always()`.
+- **Artefacts :** Téléverser **uniquement** `app-release.aab` et `mapping.txt` avec une rétention courte (`retention-days: 1`). Ne jamais inclure de keystore ou fichier properties.
+
+### Job : `publish-release`
+
+Dépend de `build-aab` (`needs: build-aab`), s'exécute dans `environment: production`, avec des permissions ciblées :
+
+- `contents: write` (pour publier la GitHub Release)
+- `attestations: write` et `id-token: write` (pour l'attestation optionnelle de provenance)
+
+Étapes :
+
+1. Télécharger uniquement les artefacts `app-release.aab` et `mapping.txt` — ce job n'accède jamais à l'Upload Keystore.
+2. Écrire `PLAY_SERVICE_ACCOUNT_JSON` dans `$RUNNER_TEMP` avec `chmod 600`, exécuter `scripts/play_release.py` pour téléverser le bundle + mapping et télécharger l'`.apk` universel signé par Play, puis supprimer le fichier d'identifiants dans une étape `if: always()`.
+3. **Barrière cryptographique de signature :** Exécuter `apksigner verify --print-certs` du SDK Android sur l'`.apk` téléchargé et vérifier que son empreinte SHA-256 correspond à la variable publique `APP_SIGNING_CERT_SHA256`. Cela empêche tout APK incohérent ou signé uniquement avec l'Upload Key d'atteindre GitHub Releases.
+4. Générer un fichier de somme de contrôle `.apk.sha256` (et, si souhaité, une attestation de provenance via `actions/attest-build-provenance`).
+5. Publier la GitHub Release via la commande préinstallée `gh release create` avec `--generate-notes`, en joignant l'`.apk` vérifié et son fichier `.apk.sha256`.
+
+## Liste de configuration Play Console et GitHub
+
+Effectuez ces étapes administratives une seule fois hors du dépôt.
+
+### Google Cloud et Play Console
+
+- [ ] Vérifier que l'application est créée dans Google Play Console et que le tout premier `.aab` a été téléversé manuellement une fois via l'interface (requis avant que l'API Publishing n'accepte les envois).
+- [ ] Confirmer que Play App Signing est configuré avec votre App Signing Key sauvegardée hors ligne (via `pepk.jar`) et une Upload Key distincte.
+- [ ] Activer la **Google Play Android Developer API** dans un projet Google Cloud.
+- [ ] Créer un compte de service dédié (sans rôle IAM GCP étendu) et générer une clé JSON.
+- [ ] Dans **Play Console → Users and permissions → Invite new users**, inviter le compte de service restreint **uniquement** à `io.github.mobilutils.cert_eku_oid_viewer` avec les droits de release (affichage des infos, release production, exclusion d'appareils et Play App Signing, gestion des canaux de test).
+
+### Règle de dépôt GitHub (Ruleset)
+
+- [ ] Créer une règle protégeant `refs/tags/v*` afin que seuls les administrateurs du dépôt puissent créer, modifier ou supprimer les tags de release.
+
+### GitHub Environment protégé (`production`)
+
+- [ ] Activer **Required reviewers** pour imposer une validation manuelle avant toute exposition des secrets.
+- [ ] Restreindre les branches/tags de déploiement aux **tags `v*` uniquement**.
+- [ ] Ajouter les **Environment Secrets** :
+  - `UPLOAD_KEYSTORE_BASE64`
+  - `UPLOAD_STORE_PASSWORD`
+  - `UPLOAD_KEY_ALIAS`
+  - `UPLOAD_KEY_PASSWORD`
+  - `PLAY_SERVICE_ACCOUNT_JSON`
+- [ ] Ajouter la **variable d'environnement** (métadonnée publique, non secrète) :
+  - `APP_SIGNING_CERT_SHA256` — récupérée dans **Play Console → Test and release → Setup → App integrity → App signing key certificate**.
+
+## Routine de publication
+
+Une fois le pipeline en place :
+
+1. Incrémenter `versionCode` (entier strictement croissant) et `versionName` dans `app/build.gradle.kts` via une pull request vers `main`.
+2. Après fusion, créer et pousser le tag correspondant : `git tag v<X.Y> && git push origin v<X.Y>`.
+3. Ouvrir **GitHub Actions** et approuver la demande de déploiement en attente sur l'Environment `production`.
+4. Vérifier que Google Play Console a reçu l'`.aab` et `mapping.txt` sur le canal prévu (ou en `draft` tant que la fiche initiale n'est pas publiée).
+5. Vérifier que GitHub Releases a publié l'`.apk` signé par Play et le fichier `.apk.sha256`.
+
+## Vérification de bout en bout
+
+Avant de considérer la mise en place terminée :
+
+- [ ] Vérifier le succès complet du workflow sur un vrai tag de release.
+- [ ] Confirmer que la vérification SHA-256 `apksigner` correspond bien au certificat App Signing de Google Play.
+- [ ] Sur un appareil Android physique, tester les **deux** sens de mise à jour croisée :
+  - Installer depuis **GitHub Releases**, puis mettre à jour depuis le **Google Play Store**.
+  - Installer depuis le **Google Play Store**, puis installer un `.apk` de version supérieure depuis **GitHub Releases**.
+- [ ] Confirmer qu'aucun keystore, mot de passe ni fichier d'identifiants n'apparaît dans les journaux CI ou les artefacts téléversés.
+
+## Maintenance et secours hors ligne
+
+- **Si un secret CI est suspecté compromis :** Révoquer et renouveler immédiatement la **clé JSON du compte de service**, et demander une **réinitialisation de l'Upload Key** dans Google Play Console. Les utilisateurs installés ne sont pas impactés car l'App Signing Key reste hors ligne.
+- **Si une GitHub Release urgente est requise pendant une indisponibilité de l'API Play :** Vous pouvez signer un `.apk` universel localement et hors ligne avec votre App Signing Key de secours à l'aide d'`apksigner`, vérifier que son empreinte SHA-256 correspond à celle de Google Play, puis la publier manuellement en conservant un `versionCode` cohérent avec les futures releases Play.
+- **Durcissement futur :** Suivre la migration de l'authentification API Play du secret JSON statique vers GCP Workload Identity Federation (OIDC).

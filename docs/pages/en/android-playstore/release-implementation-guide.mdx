@@ -1,0 +1,190 @@
+---
+title: Release Implementation Guide
+description: Step-by-step guide to implementing automated Android release signing and publishing with an Upload Key in GitHub Actions, Google Play API upload, and Play-signed universal APK verification.
+---
+
+# Release Implementation Guide
+
+This step-by-step guide translates **Option 2** (explained in [Signing & Publishing Possibilities](/en/android-playstore/signing-and-publishing-overview)) into a concrete implementation you can follow for **Certificate EKU & OID Viewer**.
+
+> **No secrets or local paths:** Do not commit keystores, passwords, service account keys, or machine-specific paths to the repository. Every example below uses placeholders and environment variables.
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    Tag["Push Tag v* (or workflow_dispatch)"] --> Gate["Protected 'production' Environment (Tag rule + Required Reviewer)"]
+    Gate --> Job1["Job 1: build-aab (Official actions only, SHA-pinned)"]
+    Job1 -->|"app-release.aab + mapping.txt (no keystore)"| Job2["Job 2: publish-release"]
+    Job2 -->|"1. Upload .aab + mapping.txt"| Play["Google Play API (production track, draft fallback)"]
+    Play -->|"2. Poll & download generatedUniversalApk"| Job2
+    Job2 -->|"3. Verify App Signing SHA-256 + sha256sum"| GH["GitHub Release (.apk + .apk.sha256)"]
+```
+
+## Decisions Summary
+
+| Area | Decision |
+| :--- | :--- |
+| Signing strategy | **Option 2** — App Signing Key remains strictly offline; CI holds only the Upload Key. |
+| Default Play track | `production` (overridable via `workflow_dispatch`), with automatic fallback to `status: "draft"` if the app is still in draft state. |
+| Release trigger | Push of a protected `v*` tag, or manual `workflow_dispatch` with explicit inputs. |
+| Human approval gate | Protected `production` GitHub Environment with **Required reviewers** enabled. |
+| Play API auth | App-scoped Service Account JSON initially; keyless GCP Workload Identity Federation (OIDC) planned as a follow-up. |
+
+## Gradle Signing Refactor
+
+Update `app/build.gradle.kts` so release signing works cleanly both in CI and locally **without** breaking unsigned debug, lint, or unit-test tasks.
+
+### What to change
+
+1. Resolve the four signing parameters in priority order:
+   - **CI environment variables:**
+     - `UPLOAD_KEYSTORE_PATH`
+     - `UPLOAD_STORE_PASSWORD`
+     - `UPLOAD_KEY_ALIAS`
+     - `UPLOAD_KEY_PASSWORD`
+   - **Local untracked `keystore.properties`:**
+     - `storeFile`
+     - `storePassword`
+     - `keyAlias`
+     - `keyPassword`
+2. Configure `signingConfigs.create("release")` and attach it to `buildTypes.release` **only when all four values are present and the keystore file exists**.
+   - Remove any hardcoded local keystore path, hardcoded alias, duplicate `buildTypes` blocks, or unsafe non-null casts (`as String`).
+   - Verify that running `./gradlew testDebugUnitTest lintDebug assembleDebug` succeeds with zero signing secrets present.
+3. Add a tracked `keystore.properties.example` template with placeholder values only (no real secrets or personal paths):
+
+```properties
+# Copy to keystore.properties (gitignored) and fill in your local values.
+storeFile=<path-to-your-upload-keystore>
+storePassword=<your-store-password>
+keyAlias=<your-upload-key-alias>
+keyPassword=<your-key-password>
+```
+
+4. Confirm `keystore.properties`, `*.jks`, and `*.keystore` remain excluded in `.gitignore`.
+
+## Untrusted PR and Main Branch CI
+
+Create `.github/workflows/ci.yml` for continuous verification of pull requests and pushes to `main`.
+
+- **Triggers:** `pull_request` and `push` to `main`.
+- **Permissions:** Top-level `permissions: contents: read`.
+- **Secrets / Environments:** **None** — this workflow must never access signing credentials or the `production` Environment.
+- **Actions:** Pin every action to a **full 40-character commit SHA**:
+  - `actions/checkout`
+  - `actions/setup-java` (Temurin JDK 17)
+  - `gradle/actions/setup-gradle`
+- **Checks:** Run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
+
+## Play Upload and Universal APK Script
+
+To avoid supply-chain risk from third-party community GitHub Actions, implement a small, auditable Python script (`scripts/play_release.py`) paired with hash-pinned dependencies (`scripts/requirements.txt` pinning `google-api-python-client` and `google-auth`).
+
+### Script Responsibilities
+
+1. **Authenticate** with scope `https://www.googleapis.com/auth/androidpublisher` via `GOOGLE_APPLICATION_CREDENTIALS` (pointing to a temporary file outside the workspace, deleted in `if: always()`).
+2. **Create an edit session** (`edits.insert`) for `io.github.mobilutils.cert_eku_oid_viewer`.
+3. **Upload the bundle** (`edits.bundles.upload`) and assert the returned `versionCode` matches the expected build `versionCode`.
+4. **Upload R8/ProGuard deobfuscation mappings** (`edits.deobfuscationfiles.upload`, type `proguard`) for crash and ANR symbolication.
+5. **Assign the release to the target track** (default `production`, configurable via workflow input):
+   - Try `status: "completed"` first (unless `draft` was explicitly requested).
+   - **Draft-app resilience:** If Google Play rejects `completed` because initial store onboarding is still unpublished (`Only releases with status draft may be created on draft app`), retry with `status: "draft"` and emit a clear notice to `$GITHUB_STEP_SUMMARY` so the release awaits one-click rollout in Play Console without failing the pipeline.
+6. **Commit the edit** (`edits.commit`).
+7. **Poll for the Play-signed universal APK:** call `generatedApks.list(packageName, versionCode)` with exponential backoff (up to 5 minutes) until `generatedUniversalApk.downloadId` is available, then download it via `generatedApks.download`.
+
+## Isolated Release Workflow
+
+Create `.github/workflows/release.yml` using two strictly separated jobs.
+
+### Triggers and Top-Level Permissions
+
+- **Triggers:**
+  - `push` on tags matching `v*`
+  - `workflow_dispatch` with inputs:
+    - `tag` (release tag to build and publish)
+    - `track` (defaults to `production`)
+    - `release_status` (defaults to `auto`)
+- **Top-level permissions:** `permissions: contents: read` (least privilege).
+
+### Job: `build-aab`
+
+Runs in `environment: production`.
+
+- **Pre-flight tag check:** Assert the pushed tag `v<X.Y>` matches `versionName = "<X.Y>"` in `app/build.gradle.kts` before building.
+- **Official actions only (SHA-pinned):** `actions/checkout`, `actions/setup-java` (JDK 17), `gradle/actions/setup-gradle`, and `actions/upload-artifact`. Zero third-party community actions.
+- **Ephemeral keystore handling:**
+  - Decode `UPLOAD_KEYSTORE_BASE64` into the runner's temporary directory (`$RUNNER_TEMP`) with restrictive permissions (`chmod 600`), outside `$GITHUB_WORKSPACE`.
+  - Pass `UPLOAD_KEYSTORE_PATH` and the password/alias secrets only to `./gradlew bundleRelease --no-daemon`.
+  - Delete the decoded keystore file in an `if: always()` step.
+- **Artifacts:** Upload **only** `app-release.aab` and `mapping.txt` with short retention (`retention-days: 1`). Never include any keystore or properties file.
+
+### Job: `publish-release`
+
+Depends on `build-aab` (`needs: build-aab`), runs in `environment: production`, with scoped permissions:
+
+- `contents: write` (to publish the GitHub Release)
+- `attestations: write` and `id-token: write` (for optional build provenance attestation)
+
+Steps:
+
+1. Download only the `app-release.aab` and `mapping.txt` artifacts — this job never receives the Upload Keystore.
+2. Write `PLAY_SERVICE_ACCOUNT_JSON` into `$RUNNER_TEMP` with `chmod 600`, run `scripts/play_release.py` to upload the bundle + mapping and download the Play-signed universal `.apk`, and delete the credential file in an `if: always()` step.
+3. **Cryptographic signature gate:** Run Android SDK `apksigner verify --print-certs` on the downloaded `.apk` and verify its SHA-256 certificate digest matches the public `APP_SIGNING_CERT_SHA256` environment variable. This blocks any mismatched or Upload-Key-signed APK from ever reaching GitHub Releases.
+4. Generate a `.apk.sha256` checksum file (and optionally attach a GitHub build provenance attestation via `actions/attest-build-provenance`).
+5. Publish the GitHub Release using the pre-installed `gh release create` command with `--generate-notes`, attaching the verified universal `.apk` and `.apk.sha256`.
+
+## Repository and Play Console Setup Checklist
+
+Complete these one-time administrative steps outside the repository.
+
+### Google Cloud and Play Console
+
+- [ ] Ensure the app exists in Google Play Console and the very first `.aab` has been uploaded manually once via the Play Console UI (required before the Publishing API accepts uploads).
+- [ ] Confirm Play App Signing is enrolled with your offline-backed-up App Signing Key (via `pepk.jar`) and a separate Upload Key.
+- [ ] Enable the **Google Play Android Developer API** in a Google Cloud project.
+- [ ] Create a dedicated Service Account (no broad GCP IAM roles needed) and generate one JSON key.
+- [ ] In **Play Console → Users and permissions → Invite new users**, invite the Service Account scoped **only** to `io.github.mobilutils.cert_eku_oid_viewer` with release permissions (view app information, release to production, exclude devices and use Play App Signing, manage testing tracks).
+
+### GitHub Repository Ruleset
+
+- [ ] Create a tag ruleset protecting `refs/tags/v*` so only repository administrators can create, update, or delete release tags.
+
+### GitHub Protected Environment (`production`)
+
+- [ ] Enable **Required reviewers** so a maintainer must approve every release before signing secrets are exposed.
+- [ ] Restrict deployment branches/tags to **`v*` tags only**.
+- [ ] Add **Environment Secrets**:
+  - `UPLOAD_KEYSTORE_BASE64`
+  - `UPLOAD_STORE_PASSWORD`
+  - `UPLOAD_KEY_ALIAS`
+  - `UPLOAD_KEY_PASSWORD`
+  - `PLAY_SERVICE_ACCOUNT_JSON`
+- [ ] Add **Environment Variable** (public metadata, not a secret):
+  - `APP_SIGNING_CERT_SHA256` — copied from **Play Console → Test and release → Setup → App integrity → App signing key certificate**.
+
+## Day-to-Day Release Checklist
+
+Once the pipeline is implemented:
+
+1. Bump `versionCode` (strictly increasing integer) and `versionName` in `app/build.gradle.kts` via a pull request to `main`.
+2. After merge, create and push the matching release tag: `git tag v<X.Y> && git push origin v<X.Y>`.
+3. Open **GitHub Actions** and approve the pending `production` Environment deployment review.
+4. Confirm Google Play Console received the `.aab` and `mapping.txt` on the expected track (or as a `draft` release while initial store setup is still unpublished).
+5. Confirm GitHub Releases published the verified Play-signed `.apk` and `.apk.sha256`.
+
+## End-to-End Verification
+
+Before considering the rollout complete:
+
+- [ ] Verify the workflow succeeds on a real bumped tag release.
+- [ ] Confirm `apksigner` SHA-256 verification passed against the Play App Signing certificate.
+- [ ] On a physical Android device, test **both** cross-update directions:
+  - Install from **GitHub Releases**, then update from **Google Play Store**.
+  - Install from **Google Play Store**, then install a higher-version `.apk` from **GitHub Releases**.
+- [ ] Confirm no keystore file, password, or service account credential appears in workflow logs or uploaded artifacts.
+
+## Maintenance and Emergency Fallback
+
+- **If CI secrets may be compromised:** Revoke and rotate the **Service Account JSON key** immediately, and request an **Upload Key reset** in Google Play Console. Installed users remain unaffected because the App Signing Key never leaves cold storage.
+- **If an urgent GitHub Release is needed while Play API is unavailable:** You can sign a universal `.apk` locally offline with your cold-storage App Signing Key using `apksigner`, verify its SHA-256 certificate digest matches Google Play's App Signing certificate, and publish it manually — keeping `versionCode` monotonic with future Play releases.
+- **Future hardening:** Track migrating Play API authentication from a long-lived Service Account JSON secret to keyless GCP Workload Identity Federation (OIDC).

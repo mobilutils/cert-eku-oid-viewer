@@ -7,11 +7,15 @@ export const locales = ['en', 'fr']
 export const routes = {
     en: [
         '/',
+        '/android-playstore/release-implementation-guide',
+        '/android-playstore/signing-and-publishing-overview',
         '/local-p12-cert-creation-verification',
         '/privacy-policy',
     ],
     fr: [
         '/',
+        '/android-playstore/release-implementation-guide',
+        '/android-playstore/signing-and-publishing-overview',
         '/local-p12-cert-creation-verification',
         '/privacy-policy',
     ],
