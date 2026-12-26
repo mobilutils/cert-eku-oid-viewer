@@ -53,11 +53,13 @@ jobs:
           npx --yes linkinator@8.1.0 "http://127.0.0.1:8080${BASE_PATH}/en/" --recurse --skip '^(?!http://127\.0\.0\.1:8080)'
           npx --yes linkinator@8.1.0 "http://127.0.0.1:8080${BASE_PATH}/fr/" --recurse --skip '^(?!http://127\.0\.0\.1:8080)'
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: docs/out
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
