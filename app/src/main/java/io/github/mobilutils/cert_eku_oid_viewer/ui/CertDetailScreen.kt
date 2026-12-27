@@ -77,6 +77,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -1390,6 +1395,8 @@ private fun CertificateSummaryHeader(
                             } else {
                                 MaterialTheme.colorScheme.onTertiaryContainer
                             },
+                            selected = isPenFilterActive,
+                            onClickLabel = stringResource(R.string.action_filter_private_oids),
                             onClick = onTogglePenFilter,
                         )
                     }
@@ -1494,11 +1501,12 @@ private fun RdnAttributeRow(
     } else {
         attr.label
     }
+    val copyValueLabel = stringResource(R.string.action_copy_value)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable { onCopy(header, attr.value) }
+            .clickable(onClickLabel = copyValueLabel) { onCopy(header, attr.value) }
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1550,11 +1558,12 @@ private fun AlternativeNameRow(
     entry: AlternativeNameEntry,
     onCopy: (String, String) -> Unit,
 ) {
+    val copyValueLabel = stringResource(R.string.action_copy_value)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable { onCopy(entry.typeLabel, entry.value) }
+            .clickable(onClickLabel = copyValueLabel) { onCopy(entry.typeLabel, entry.value) }
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1787,10 +1796,11 @@ private fun ExtensionRow(
         }
 
         // Row 2: OID line with dedicated tap-to-copy target
+        val copyOidLabel = stringResource(R.string.action_copy_field, "OID")
         Row(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .clickable { onCopy("OID", ext.oid) }
+                .clickable(onClickLabel = copyOidLabel) { onCopy("OID", ext.oid) }
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1846,7 +1856,7 @@ private fun ExtensionRow(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clickable { showFullDecoded = !showFullDecoded }
+                                .clickable(role = Role.Button) { showFullDecoded = !showFullDecoded }
                                 .wrapContentHeight(Alignment.CenterVertically),
                         )
                     }
@@ -1861,7 +1871,7 @@ private fun ExtensionRow(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clickable { showHex = !showHex }
+                                .clickable(role = Role.Button) { showHex = !showHex }
                                 .wrapContentHeight(Alignment.CenterVertically),
                         )
                         if (showHex) {
@@ -1871,7 +1881,7 @@ private fun ExtensionRow(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .clickable { onCopy("${ext.label} (Hex)", ext.fullHex) }
+                                    .clickable(role = Role.Button) { onCopy("${ext.label} (Hex)", ext.fullHex) }
                                     .wrapContentHeight(Alignment.CenterVertically),
                             )
                         }
@@ -2006,12 +2016,17 @@ private fun CollapsibleSection(
         label = "SectionChevron",
     )
 
+    val sectionStateDesc = stringResource(
+        if (isExpanded) R.string.state_expanded else R.string.state_collapsed,
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(onClick = onToggle)
+                .semantics { stateDescription = sectionStateDesc }
+                .clickable(role = Role.Button, onClick = onToggle)
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2073,6 +2088,7 @@ private fun FieldRow(
     valueColor: Color = Color.Unspecified,
     onCopy: (() -> Unit)? = null,
 ) {
+    val copyValueLabel = stringResource(R.string.action_copy_value)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2080,7 +2096,7 @@ private fun FieldRow(
                 if (onCopy != null) {
                     Modifier
                         .heightIn(min = 48.dp)
-                        .clickable { onCopy() }
+                        .clickable(onClickLabel = copyValueLabel) { onCopy() }
                 } else {
                     Modifier
                 }
@@ -2155,12 +2171,24 @@ internal fun StatusPill(
     text: String,
     containerColor: Color,
     contentColor: Color,
+    selected: Boolean? = null,
+    onClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(50),
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+        modifier = if (onClick != null) {
+            Modifier
+                .semantics {
+                    if (selected != null) {
+                        this.selected = selected
+                    }
+                }
+                .clickable(role = Role.Button, onClickLabel = onClickLabel, onClick = onClick)
+        } else {
+            Modifier
+        },
     ) {
         Text(
             text = text,
@@ -2208,7 +2236,9 @@ internal fun CompactSearchField(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = placeholder },
                     decorationBox = { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (query.isEmpty()) {
