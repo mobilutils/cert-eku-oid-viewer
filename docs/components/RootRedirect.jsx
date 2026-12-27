@@ -1,10 +1,9 @@
-import Head from 'next/head'
-import { useRouter } from 'next/router'
+'use client'
+
+import { useRouter } from 'next/navigation'
 import { useEffect } from 'react'
 
-const BASE_PATH = process.env.BASE_PATH || ''
-
-export default function Index() {
+export default function RootRedirect() {
     const router = useRouter()
 
     useEffect(() => {
@@ -18,12 +17,5 @@ export default function Index() {
         router.replace(prefersFrench ? '/fr/' : '/en/')
     }, [router])
 
-    return (
-        <Head>
-            <title>Certificate EKU &amp; OID Viewer — Documentation</title>
-            <noscript>
-                <meta httpEquiv="refresh" content={`0;url=${BASE_PATH}/en/`} />
-            </noscript>
-        </Head>
-    )
+    return null
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { useRouter } from 'next/router'
+import { usePathname } from 'next/navigation'
 import { routes } from '../locales'
 
 // docs/components/LocaleSwitcher.jsx
@@ -30,7 +30,7 @@ function buttonStyle(active, disabled) {
 
 export default function LocaleSwitcher() {
     const [mounted, setMounted] = useState(false)
-    const router = useRouter()
+    const pathname = usePathname() || '/'
 
     useEffect(() => {
         setMounted(true)
@@ -41,14 +41,14 @@ export default function LocaleSwitcher() {
         return null
     }
 
-    // router.asPath never contains the basePath; fall back to BASE_PATH env for safety.
-    const base = router.basePath || process.env.BASE_PATH || ''
+    // usePathname never contains the basePath; prepend BASE_PATH explicitly for static export links.
+    const base = process.env.BASE_PATH || ''
     const norm =
-        router.asPath.split(/[?#]/)[0].replace(/\.html$/, '').replace(/\/$/, '') || '/'
+        pathname.split(/[?#]/)[0].replace(/\.html$/, '').replace(/\/$/, '') || '/'
     const current = norm === '/fr' || norm.startsWith('/fr/') ? 'fr' : 'en'
     const page = norm.replace(/^\/(en|fr)(?=\/|$)/, '') || '/'
 
-    const href = (l) => `${base}/${l}${page === '/' ? '' : page}`
+    const href = (l) => `${base}/${l}${page === '/' ? '/' : `${page}/`}`
     const exists = (l) => l === current || (routes[l] && routes[l].includes(page))
 
     return (

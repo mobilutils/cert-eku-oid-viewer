@@ -15,7 +15,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const DOCS = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PAGES = join(DOCS, 'pages')
+const PAGES = join(DOCS, 'content')
 const LOCALES = ['en', 'fr']
 const PAGE_EXT = /\.(mdx|md|jsx|tsx)$/
 

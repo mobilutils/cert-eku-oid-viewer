@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { useRouter } from 'next/router'
+import { usePathname } from 'next/navigation'
 
 const LABELS = {
     en: {
@@ -46,7 +46,7 @@ function isOutsideDialog(event, dialog) {
 
 export function Mermaid({ chart }) {
     const id = useId()
-    const router = useRouter()
+    const pathname = usePathname() || ''
     const dialogRef = useRef(null)
     const viewportRef = useRef(null)
     const dragRef = useRef(null)
@@ -63,7 +63,7 @@ export function Mermaid({ chart }) {
         ? svgData.html.replaceAll(svgData.renderId, `${svgData.renderId}-modal`)
         : svgData.html
 
-    const path = (router?.asPath || '').split(/[?#]/)[0]
+    const path = pathname.split(/[?#]/)[0]
     const locale = path === '/fr' || path.startsWith('/fr/') ? 'fr' : 'en'
     const labels = LABELS[locale]
 

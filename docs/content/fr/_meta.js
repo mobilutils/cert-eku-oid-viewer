@@ -16,6 +16,5 @@ export default {
     github: {
         title: 'GitHub',
         href: 'https://github.com/mobilutils/cert-eku-oid-viewer',
-        newWindow: true,
     },
 }
