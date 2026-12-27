@@ -82,8 +82,8 @@
     <string name="source_keychain">KeyChain Credential</string>
     <string name="source_ca_user">User / MDM Trusted CA</string>
     <string name="source_ca_system">System Trusted CA</string>
-    <string name="chain_link_verified">SKI ↔ Issuer AKI linked</string>
-    <string name="chain_link_mismatch">Issuer AKI does not match parent SKI</string>
+    <string name="chain_link_verified">AKI ↔ Parent SKI linked</string>
+    <string name="chain_link_mismatch">AKI does not match parent SKI</string>
 
     <!-- Trusted CAs bottom sheet -->
     <string name="ca_sheet_title">Installed Trusted CAs</string>
