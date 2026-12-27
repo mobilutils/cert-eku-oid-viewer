@@ -214,7 +214,7 @@ object OidRegistry {
         "2.23.140.1.2.2" to "CA/B Forum Organization Validated (OV)",
         "2.23.140.1.2.3" to "CA/B Forum Individual Validated (IV)",
 
-        // ── Entrust / Netscape / SCEP / Apple MDM ─────────────────────
+        // ── Entrust / Netscape / SCEP / Apple ─────────────────────────
         "1.2.840.113533.7.65.0" to "Entrust Version Info",
         "2.16.840.1.113730.1.1" to "Netscape Cert Type",
         "2.16.840.1.113730.1.13" to "Netscape Comment",
@@ -224,9 +224,9 @@ object OidRegistry {
         "2.16.840.1.113733.1.9.5" to "SCEP Sender Nonce",
         "2.16.840.1.113733.1.9.6" to "SCEP Recipient Nonce",
         "2.16.840.1.113733.1.9.7" to "SCEP Transaction ID",
-        "1.2.840.113635.100.6.1.12" to "Apple MDM Push Notification",
-        "1.2.840.113635.100.6.1.13" to "Apple Push Services",
-        "1.2.840.113635.100.6.29" to "Apple Device Attestation",
+        "1.2.840.113635.100.6.1.12" to "Apple Mac Developer (Code Signing)",
+        "1.2.840.113635.100.6.1.13" to "Apple Developer ID Application (Code Signing)",
+        "1.2.840.113635.100.6.29" to "Apple Pay Leaf Certificate Marker",
     )
 
     /**
