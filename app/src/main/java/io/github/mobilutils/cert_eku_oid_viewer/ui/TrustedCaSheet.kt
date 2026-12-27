@@ -50,7 +50,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val CA_EXPIRY_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault())
+    DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
 /**
  * Dedicated modal bottom sheet displaying installed Trusted CA certificates from `AndroidCAStore`
@@ -328,7 +328,7 @@ private fun TrustedCaListItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Expires: ${CA_EXPIRY_FORMATTER.format(summary.notAfter)}",
+                text = "Expires: ${CA_EXPIRY_FORMATTER.withZone(ZoneId.systemDefault()).format(summary.notAfter)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

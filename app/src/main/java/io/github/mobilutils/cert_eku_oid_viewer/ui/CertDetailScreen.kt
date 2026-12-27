@@ -119,7 +119,7 @@ private val UTC_FORMATTER: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC)
 
 private val LOCAL_FORMATTER: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z").withZone(ZoneId.systemDefault())
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z")
 
 /**
  * Main screen for offline X.509 certificate inspection across KeyChain and AndroidCAStore.
@@ -2226,7 +2226,8 @@ private fun penSearchTag(isPrivate: Boolean, pen: String?): String =
     if (isPrivate) "Private OID PEN #${pen.orEmpty()}" else ""
 
 private fun formatInstantDual(instant: Instant): String {
-    return "${UTC_FORMATTER.format(instant)}\n(${LOCAL_FORMATTER.format(instant)})"
+    val localFormatter = LOCAL_FORMATTER.withZone(ZoneId.systemDefault())
+    return "${UTC_FORMATTER.format(instant)}\n(${localFormatter.format(instant)})"
 }
 
 private fun copyTextToClipboard(
