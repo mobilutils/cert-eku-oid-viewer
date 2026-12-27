@@ -82,9 +82,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mobilutils.cert_eku_oid_viewer.R
@@ -100,6 +102,7 @@ import io.github.mobilutils.cert_eku_oid_viewer.model.RdnAttribute
 import io.github.mobilutils.cert_eku_oid_viewer.model.StandardExtensionEntry
 import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
 import io.github.mobilutils.cert_eku_oid_viewer.parser.CertParser
+import io.github.mobilutils.cert_eku_oid_viewer.parser.X500NameDisplayHelper
 import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.LocalSemanticColors
 import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.MonoBody
 import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.MonoMicro
@@ -183,10 +186,7 @@ fun CertDetailScreen(
     }
 
     val defaultHints = remember(profileState.managedConfig) {
-        KeyChainPickerHints(
-            host = profileState.managedConfig.defaultHost,
-            port = profileState.managedConfig.defaultPort,
-        )
+        KeyChainPickerHints.fromManagedConfig(profileState.managedConfig)
     }
 
     Scaffold(
@@ -357,10 +357,7 @@ private fun IdleView(
     var filterRsa by rememberSaveable { mutableStateOf(false) }
     var filterEc by rememberSaveable { mutableStateOf(false) }
 
-    val defaultHints = KeyChainPickerHints(
-        host = profileState.managedConfig.defaultHost,
-        port = profileState.managedConfig.defaultPort,
-    )
+    val defaultHints = KeyChainPickerHints.fromManagedConfig(profileState.managedConfig)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -922,41 +919,38 @@ private fun CertificateDetailView(
         matchSerialHex ||
         matchSerialDec
 
-    val semantic = LocalSemanticColors.current
+    val statusStyle = validityBadgeStyle(parsed.validityStatus)
     val chainLinkText = chainLinkMatch?.let { matched ->
         stringResource(if (matched) R.string.chain_link_verified else R.string.chain_link_mismatch)
     }
-    val (remainingText, remainingColor) = when (parsed.validityStatus) {
+    val remainingText = when (parsed.validityStatus) {
         ValidityStatus.VALID -> {
             val days = parsed.daysUntilExpiry.toInt()
-            pluralStringResource(R.plurals.validity_days_remaining, days, days) to semantic.validText
+            pluralStringResource(R.plurals.validity_days_remaining, days, days)
         }
         ValidityStatus.EXPIRING_SOON -> {
             val days = parsed.daysUntilExpiry.toInt()
-            val text = if (days == 0) {
+            if (days == 0) {
                 stringResource(R.string.validity_expires_today)
             } else {
                 pluralStringResource(R.plurals.validity_expires_in_days, days, days)
             }
-            text to semantic.warningText
         }
         ValidityStatus.EXPIRED -> {
             val days = abs(parsed.daysUntilExpiry).toInt()
-            val text = if (days == 0) {
+            if (days == 0) {
                 stringResource(R.string.validity_expired_today)
             } else {
                 pluralStringResource(R.plurals.validity_expired_days_ago, days, days)
             }
-            text to MaterialTheme.colorScheme.error
         }
         ValidityStatus.NOT_YET_VALID -> {
             val days = parsed.daysUntilValid.toInt()
-            pluralStringResource(R.plurals.validity_valid_in_days, days, days) to MaterialTheme.colorScheme.error
+            pluralStringResource(R.plurals.validity_valid_in_days, days, days)
         }
-        ValidityStatus.INVALID_WINDOW -> {
-            stringResource(R.string.validity_invalid_window) to MaterialTheme.colorScheme.error
-        }
+        ValidityStatus.INVALID_WINDOW -> stringResource(R.string.validity_invalid_window)
     }
+    val remainingColor = statusStyle.textColor
 
     val allValidityRows = remember(parsed, chainLinkText, remainingText, remainingColor) {
         buildList {
@@ -1280,38 +1274,24 @@ private fun CertificateSummaryHeader(
     isPenFilterActive: Boolean,
     onTogglePenFilter: () -> Unit,
 ) {
-    val semantic = LocalSemanticColors.current
-    val (statusLabel, statusBg, statusFg) = when (parsed.validityStatus) {
-        ValidityStatus.VALID -> Triple(
-            "${stringResource(R.string.badge_valid).uppercase()} · ${parsed.daysUntilExpiry}D",
-            if (chainLinkMatch == false) semantic.warningContainer else semantic.validContainer,
-            if (chainLinkMatch == false) semantic.onWarningContainer else semantic.onValidContainer,
-        )
-        ValidityStatus.EXPIRING_SOON -> Triple(
-            "${stringResource(R.string.badge_expiring_soon).uppercase()} · ${parsed.daysUntilExpiry}D",
-            semantic.warningContainer,
-            semantic.onWarningContainer,
-        )
-        ValidityStatus.EXPIRED -> Triple(
-            if (parsed.daysUntilExpiry == 0L) {
-                "${stringResource(R.string.badge_expired).uppercase()} · <24H"
-            } else {
-                "${stringResource(R.string.badge_expired).uppercase()} · ${abs(parsed.daysUntilExpiry)}D AGO"
-            },
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-        ValidityStatus.NOT_YET_VALID -> Triple(
-            "${stringResource(R.string.badge_not_yet_valid).uppercase()} · IN ${parsed.daysUntilValid}D",
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-        ValidityStatus.INVALID_WINDOW -> Triple(
-            stringResource(R.string.badge_invalid_window).uppercase(),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
+    val badgeStyle = validityBadgeStyle(
+        status = parsed.validityStatus,
+        warnOnChainMismatch = chainLinkMatch == false,
+    )
+    val statusLabel = when (parsed.validityStatus) {
+        ValidityStatus.VALID,
+        ValidityStatus.EXPIRING_SOON,
+        -> "${badgeStyle.label.uppercase()} · ${parsed.daysUntilExpiry}D"
+        ValidityStatus.EXPIRED -> if (parsed.daysUntilExpiry == 0L) {
+            "${badgeStyle.label.uppercase()} · <24H"
+        } else {
+            "${badgeStyle.label.uppercase()} · ${abs(parsed.daysUntilExpiry)}D AGO"
+        }
+        ValidityStatus.NOT_YET_VALID -> "${badgeStyle.label.uppercase()} · IN ${parsed.daysUntilValid}D"
+        ValidityStatus.INVALID_WINDOW -> badgeStyle.label.uppercase()
     }
+    val statusBg = badgeStyle.containerColor
+    val statusFg = badgeStyle.contentColor
 
     val sourceLabel = when (parsed.source) {
         CertificateSource.KEYCHAIN -> stringResource(R.string.source_keychain)
@@ -1513,56 +1493,21 @@ private fun RdnAttributeRow(
     } else {
         attr.label
     }
-    val copyValueLabel = stringResource(R.string.action_copy_value)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClickLabel = copyValueLabel) { onCopy(header, attr.value) }
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        DisableSelection {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = header.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (attr.isPrivateEnterprise && attr.enterprisePen != null) {
-                    StatusPill(
-                        text = stringResource(R.string.badge_private_oid, attr.enterprisePen),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
-                Icon(
-                    painter = painterResource(R.drawable.ic_copy),
-                    contentDescription = stringResource(R.string.action_copy_field, header),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(13.dp),
+    CopyableDetailRow(
+        label = header,
+        value = attr.value,
+        headerBadges = {
+            if (attr.isPrivateEnterprise && attr.enterprisePen != null) {
+                StatusPill(
+                    text = stringResource(R.string.badge_private_oid, attr.enterprisePen),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
-        }
-        Text(
-            text = attr.value,
-            style = MonoBody,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 1.dp),
-        )
-        if (attr.shortName == null || attr.isPrivateEnterprise) {
-            Text(
-                text = attr.oid,
-                style = MonoMicro,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        },
+        footerOid = attr.oid.takeIf { attr.shortName == null || attr.isPrivateEnterprise },
+        onCopy = { onCopy(header, attr.value) },
+    )
 }
 
 @Composable
@@ -1570,56 +1515,21 @@ private fun AlternativeNameRow(
     entry: AlternativeNameEntry,
     onCopy: (String, String) -> Unit,
 ) {
-    val copyValueLabel = stringResource(R.string.action_copy_value)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClickLabel = copyValueLabel) { onCopy(entry.typeLabel, entry.value) }
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        DisableSelection {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = entry.typeLabel.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (entry.isPrivateEnterprise && entry.enterprisePen != null) {
-                    StatusPill(
-                        text = stringResource(R.string.badge_private_oid, entry.enterprisePen),
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
-                Icon(
-                    painter = painterResource(R.drawable.ic_copy),
-                    contentDescription = stringResource(R.string.action_copy_field, entry.typeLabel),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(13.dp),
+    CopyableDetailRow(
+        label = entry.typeLabel,
+        value = entry.value,
+        headerBadges = {
+            if (entry.isPrivateEnterprise && entry.enterprisePen != null) {
+                StatusPill(
+                    text = stringResource(R.string.badge_private_oid, entry.enterprisePen),
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
-        }
-        Text(
-            text = entry.value,
-            style = MonoBody,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 1.dp),
-        )
-        entry.oid?.let { oid ->
-            Text(
-                text = oid,
-                style = MonoMicro,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+        },
+        footerOid = entry.oid,
+        onCopy = { onCopy(entry.typeLabel, entry.value) },
+    )
 }
 
 @Composable
@@ -1686,51 +1596,26 @@ private fun StandardExtensionsContent(
             if (index > 0) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onCopy(ext.label, ext.value) }
-                    .padding(vertical = 7.dp),
-            ) {
-                DisableSelection {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = ext.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (ext.critical) {
-                            StatusPill(
-                                text = stringResource(R.string.badge_critical),
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                        Icon(
-                            painter = painterResource(R.drawable.ic_copy),
-                            contentDescription = stringResource(R.string.action_copy_field, ext.label),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(13.dp),
+            CopyableDetailRow(
+                label = ext.label,
+                value = ext.value,
+                uppercaseLabel = false,
+                labelStyle = MaterialTheme.typography.titleSmall,
+                labelColor = MaterialTheme.colorScheme.onSurface,
+                valueTopPadding = 3.dp,
+                verticalPadding = 7.dp,
+                headerBadges = {
+                    if (ext.critical) {
+                        StatusPill(
+                            text = stringResource(R.string.badge_critical),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         )
                     }
-                }
-                Text(
-                    text = ext.oid,
-                    style = MonoMicro,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = ext.value,
-                    style = MonoBody,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
+                },
+                subtitleOid = ext.oid,
+                onCopy = { onCopy(ext.label, ext.value) },
+            )
         }
     }
 }
@@ -1860,16 +1745,9 @@ private fun ExtensionRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (hasDecodedToggle) {
-                        Text(
-                            text = stringResource(
-                                if (showFullDecoded) R.string.action_show_less else R.string.action_show_more
-                            ).uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable(role = Role.Button) { showFullDecoded = !showFullDecoded }
-                                .wrapContentHeight(Alignment.CenterVertically),
+                        ExpandableTextToggle(
+                            expanded = showFullDecoded,
+                            onToggle = { showFullDecoded = !showFullDecoded },
                         )
                     }
                     if (hasHex) {
@@ -1987,15 +1865,9 @@ private fun RawBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isOverflowing || showAll) {
-                    Text(
-                        text = stringResource(
-                            if (showAll) R.string.action_show_less else R.string.action_show_more
-                        ).uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { showAll = !showAll }
-                            .padding(vertical = 6.dp),
+                    ExpandableTextToggle(
+                        expanded = showAll,
+                        onToggle = { showAll = !showAll },
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -2004,8 +1876,9 @@ private fun RawBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .clickable { onCopy(copyLabel, text) }
-                        .padding(vertical = 6.dp),
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { onCopy(copyLabel, text) }
+                        .wrapContentHeight(Alignment.CenterVertically),
                 )
             }
         }
@@ -2100,6 +1973,32 @@ private fun FieldRow(
     valueColor: Color = Color.Unspecified,
     onCopy: (() -> Unit)? = null,
 ) {
+    CopyableDetailRow(
+        label = label,
+        value = value,
+        mono = mono,
+        valueColor = valueColor,
+        verticalPadding = 5.dp,
+        onCopy = onCopy,
+    )
+}
+
+@Composable
+private fun CopyableDetailRow(
+    label: String,
+    value: String,
+    uppercaseLabel: Boolean = true,
+    labelStyle: TextStyle = MaterialTheme.typography.labelSmall,
+    labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    mono: Boolean = true,
+    valueColor: Color = Color.Unspecified,
+    valueTopPadding: Dp = 1.dp,
+    verticalPadding: Dp = 4.dp,
+    headerBadges: @Composable () -> Unit = {},
+    subtitleOid: String? = null,
+    footerOid: String? = null,
+    onCopy: (() -> Unit)? = null,
+) {
     val copyValueLabel = stringResource(R.string.action_copy_value)
     Column(
         modifier = Modifier
@@ -2113,20 +2012,22 @@ private fun FieldRow(
                     Modifier
                 }
             )
-            .padding(vertical = 5.dp),
+            .padding(vertical = verticalPadding),
         verticalArrangement = Arrangement.Center,
     ) {
         DisableSelection {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = label.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (uppercaseLabel) label.uppercase() else label,
+                    style = labelStyle,
+                    color = labelColor,
                     modifier = Modifier.weight(1f),
                 )
+                headerBadges()
                 if (onCopy != null) {
                     Icon(
                         painter = painterResource(R.drawable.ic_copy),
@@ -2137,11 +2038,91 @@ private fun FieldRow(
                 }
             }
         }
+        subtitleOid?.let { oid ->
+            Text(
+                text = oid,
+                style = MonoMicro,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Text(
             text = value,
             style = if (mono) MonoBody else MaterialTheme.typography.bodyMedium,
             color = if (valueColor == Color.Unspecified) MaterialTheme.colorScheme.onSurface else valueColor,
-            modifier = Modifier.padding(top = 1.dp),
+            modifier = Modifier.padding(top = valueTopPadding),
+        )
+        footerOid?.let { oid ->
+            Text(
+                text = oid,
+                style = MonoMicro,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandableTextToggle(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = stringResource(
+            if (expanded) R.string.action_show_less else R.string.action_show_more
+        ).uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .wrapContentHeight(Alignment.CenterVertically),
+    )
+}
+
+internal data class ValidityBadgeStyle(
+    val label: String,
+    val containerColor: Color,
+    val contentColor: Color,
+    val textColor: Color,
+)
+
+@Composable
+internal fun validityBadgeStyle(
+    status: ValidityStatus,
+    warnOnChainMismatch: Boolean = false,
+): ValidityBadgeStyle {
+    val semantic = LocalSemanticColors.current
+    return when (status) {
+        ValidityStatus.VALID -> ValidityBadgeStyle(
+            label = stringResource(R.string.badge_valid),
+            containerColor = if (warnOnChainMismatch) semantic.warningContainer else semantic.validContainer,
+            contentColor = if (warnOnChainMismatch) semantic.onWarningContainer else semantic.onValidContainer,
+            textColor = semantic.validText,
+        )
+        ValidityStatus.EXPIRING_SOON -> ValidityBadgeStyle(
+            label = stringResource(R.string.badge_expiring_soon),
+            containerColor = semantic.warningContainer,
+            contentColor = semantic.onWarningContainer,
+            textColor = semantic.warningText,
+        )
+        ValidityStatus.EXPIRED -> ValidityBadgeStyle(
+            label = stringResource(R.string.badge_expired),
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            textColor = MaterialTheme.colorScheme.error,
+        )
+        ValidityStatus.NOT_YET_VALID -> ValidityBadgeStyle(
+            label = stringResource(R.string.badge_not_yet_valid),
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            textColor = MaterialTheme.colorScheme.error,
+        )
+        ValidityStatus.INVALID_WINDOW -> ValidityBadgeStyle(
+            label = stringResource(R.string.badge_invalid_window),
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            textColor = MaterialTheme.colorScheme.error,
         )
     }
 }
@@ -2288,18 +2269,12 @@ internal fun CompactSearchField(
 
 // ── Pure Formatting & Clipboard Helpers ───────────────────────────────────
 
-private fun formatIssuerSummary(parsed: ParsedCertificate): String {
-    val cn = parsed.issuerAttributes.firstOrNull { it.shortName == "CN" }?.value?.takeIf { it.isNotBlank() }
-    val org = parsed.issuerAttributes.firstOrNull { it.shortName == "O" }?.value?.takeIf { it.isNotBlank() }
-    val ou = parsed.issuerAttributes.firstOrNull { it.shortName == "OU" }?.value?.takeIf { it.isNotBlank() }
-    return when {
-        cn != null && org != null && !cn.equals(org, ignoreCase = true) -> "$cn · $org"
-        cn != null -> cn
-        org != null -> org
-        ou != null -> ou
-        else -> parsed.issuer
-    }
-}
+private fun formatIssuerSummary(parsed: ParsedCertificate): String =
+    X500NameDisplayHelper.formatDisplayName(
+        attributes = parsed.issuerAttributes,
+        fallback = parsed.issuer,
+        combineCnAndOrg = true,
+    )
 
 private fun penSearchTag(isPrivate: Boolean, pen: String?): String =
     if (isPrivate) "Private OID PEN #${pen.orEmpty()}" else ""

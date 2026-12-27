@@ -4,6 +4,7 @@ import io.github.mobilutils.cert_eku_oid_viewer.model.CertificateSource
 import io.github.mobilutils.cert_eku_oid_viewer.model.ParsedCertificate
 import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
 import io.github.mobilutils.cert_eku_oid_viewer.parser.CertParser
+import io.github.mobilutils.cert_eku_oid_viewer.parser.X500NameDisplayHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
@@ -121,14 +122,18 @@ class InstalledCaRepository : TrustedCaRepository {
             val subjectX500 = runCatching { X500Name.getInstance(cert.subjectX500Principal.encoded) }.getOrNull()
             val issuerX500 = runCatching { X500Name.getInstance(cert.issuerX500Principal.encoded) }.getOrNull()
 
-            val cn = subjectX500?.firstAttribute(BCStyle.CN)
-            val org = subjectX500?.firstAttribute(BCStyle.O)
-            val ou = subjectX500?.firstAttribute(BCStyle.OU)
-            val displayName = cn ?: org ?: ou ?: cert.subjectX500Principal.name.ifBlank { alias }
+            val org = X500NameDisplayHelper.firstAttribute(subjectX500, BCStyle.O)
+            val displayName = X500NameDisplayHelper.formatDisplayName(
+                name = subjectX500,
+                fallback = cert.subjectX500Principal.name.ifBlank { alias },
+                includeOu = true,
+            )
 
-            val issuerDisplay = issuerX500?.firstAttribute(BCStyle.CN)
-                ?: issuerX500?.firstAttribute(BCStyle.O)
-                ?: cert.issuerX500Principal.name
+            val issuerDisplay = X500NameDisplayHelper.formatDisplayName(
+                name = issuerX500,
+                fallback = cert.issuerX500Principal.name,
+                includeOu = false,
+            )
 
             val notBefore = cert.notBefore.toInstant()
             val notAfter = cert.notAfter.toInstant()
@@ -152,11 +157,5 @@ class InstalledCaRepository : TrustedCaRepository {
                 sha256Short = sha256Short,
             )
         }.getOrNull()
-    }
-
-    private fun X500Name.firstAttribute(oid: org.bouncycastle.asn1.ASN1ObjectIdentifier): String? {
-        val rdns = getRDNs(oid)
-        if (rdns.isEmpty()) return null
-        return rdns.first().first?.value?.toString()?.takeIf { it.isNotBlank() }
     }
 }
