@@ -1,0 +1,233 @@
+---
+title: Hands-On Implementation Walkthrough
+description: Step-by-step collaborative walkthrough showing what the maintainer did and what the coding agent did to put the automated Android Play release pipeline in place, including real gotchas encountered.
+---
+
+# Hands-On Implementation Walkthrough (You + Agent)
+
+This page records the **step-by-step execution** of the [Release Implementation Guide](/en/android-playstore/release-implementation-guide) (Option 2 from [Signing & Publishing Possibilities](/en/android-playstore/signing-and-publishing-overview)).
+
+For each step, it clearly separates **what the agent did** (code, scripts, workflows, verification, PRs) and **what you (the maintainer) did** (approvals, Google Cloud, Play Console, GitHub security settings).
+
+> **Sanitized reference:** Every path, package name, tag, PR number, email, and certificate fingerprint below uses generic placeholders. Never commit keystores, passwords, service account keys, or machine-specific paths.
+
+## Responsibility Overview
+
+```mermaid
+flowchart LR
+    subgraph You["You (Maintainer)"]
+        Y1["Confirm Play Console & App Signing state"]
+        Y2["Create GCP API + Service Account JSON"]
+        Y3["Invite Service Account in Play Console"]
+        Y4["Create tag ruleset, production env & secrets"]
+        Y5["Approve release deployment gates"]
+    end
+    subgraph Agent["Coding Agent"]
+        A1["Refactor Gradle signing + untrusted CI"]
+        A2["Write Play upload script + hash-pinned deps"]
+        A3["Write isolated two-job release workflow"]
+        A4["Fix real-world apksigner 37.0.0 parsing"]
+        A5["Open PRs, bump version, tag & verify logs"]
+    end
+    Y1 --> A1 --> A2 --> A3 --> Y2 --> Y3 --> Y4 --> A5 --> Y5 --> A4
+```
+
+## Phase 1 — Align on Current State & Strategy
+
+### What the agent did
+- Read the existing `app/build.gradle.kts`, `.gitignore`, existing GitHub Actions workflows, and the target [Release Implementation Guide](/en/android-playstore/release-implementation-guide).
+- Asked three clarifying questions before touching code:
+  1. App status in Google Play Console (already created? Play App Signing enabled? separate Upload Key registered?).
+  2. Which external prerequisites already existed (GCP project, Service Account, Play Console invite, GitHub Environment/Secrets/Ruleset).
+  3. Preferred collaboration flow (feature branch first vs. admin setup first).
+
+### What you did
+- Confirmed the app already existed on Google Play Console (on internal testing) with an offline **App Signing Key** and a separate **Upload Key**.
+- Confirmed no GCP Service Account, Play Console API invite, or GitHub `production` Environment was configured yet.
+- Chose to start on a dedicated feature branch (`feat/automated-play-release`) with the Gradle signing refactor first.
+
+---
+
+## Phase 2 — Refactor Gradle Release Signing
+
+### What the agent did
+- Created branch `feat/automated-play-release`.
+- Refactored `app/build.gradle.kts` to resolve signing parameters in priority order:
+  1. CI environment variables: `UPLOAD_KEYSTORE_PATH`, `UPLOAD_STORE_PASSWORD`, `UPLOAD_KEY_ALIAS`, `UPLOAD_KEY_PASSWORD`.
+  2. Local untracked `keystore.properties`: `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+- Attached `signingConfigs.create("release")` to `buildTypes.release` **only** when all four values are present and the keystore file exists. Removed hardcoded local paths, hardcoded aliases, and unsafe non-null casts (`as String`).
+- Added a tracked `keystore.properties.example` template with placeholders only.
+- Verified `.gitignore` excludes `keystore.properties`, `*.jks`, and `*.keystore`.
+- Verified **both** modes:
+  - `./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon` with `keystore.properties` temporarily moved aside (**zero signing secrets**).
+  - `./gradlew validateSigningRelease --no-daemon` with local `keystore.properties` restored.
+
+### What you did
+- Nothing required for this phase (just kept your local `keystore.properties` and keystore outside Git).
+
+> **Tip:** If your IDE had `keystore.properties.bak` open briefly during verification, it is safe to close that stale editor tab once `keystore.properties` is restored.
+
+---
+
+## Phase 3 — Untrusted PR & Main Branch CI
+
+### What the agent did
+- Created `.github/workflows/ci.yml`:
+  - Triggers: `pull_request` and `push` to `main`.
+  - Top-level `permissions: contents: read` and zero secrets/environments.
+  - Concurrency group cancelling stale PR runs (without cancelling `main`).
+  - Official actions pinned to full 40-character commit SHAs: `actions/checkout`, `actions/setup-java` (Temurin JDK 17), and `gradle/actions/setup-gradle`.
+  - Runs `./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon`.
+
+### What you did
+- Reviewed the pinned actions approach and approved proceeding (you can double-check any pinned 40-character commit SHA at any time with `git ls-remote`).
+
+---
+
+## Phase 4 — Play Upload Script & Hash-Pinned Dependencies
+
+### What the agent did
+- Created `scripts/requirements.in` (`google-api-python-client`, `google-auth`).
+- Generated `scripts/requirements.txt` with SHA-256 hashes for every direct and transitive package:
+  ```bash
+  uv pip compile --generate-hashes --python-version 3.12 --universal scripts/requirements.in -o scripts/requirements.txt
+  ```
+- Created `scripts/play_release.py`:
+  - Authenticates via `GOOGLE_APPLICATION_CREDENTIALS` with scope `https://www.googleapis.com/auth/androidpublisher`.
+  - Creates an edit session, uploads `app-release.aab`, asserts the uploaded `versionCode` matches `--expected-version-code`, and uploads `mapping.txt` (`proguard`).
+  - Assigns the release to `--track` (default `production`). With `--release-status auto`, retries with `status: "draft"` if Play rejects `completed` because the app is still in draft state (catching the error on both `edits.tracks.update` and `edits.commit`) and logs a notice to `$GITHUB_STEP_SUMMARY`.
+  - Deletes uncommitted edits on error so no dangling edits remain.
+  - Polls `generatedapks.list` with exponential backoff (up to 5 minutes, tolerating transient HTTP `404`/`409`/`429`/`5xx`) and downloads the Play-signed universal APK via `generatedapks.download_media`.
+- Verified syntax with `python3 -m py_compile` and ran mock unit tests covering draft fallback, `versionCode` mismatch edit cleanup, and backoff polling/download.
+- Added `__pycache__/` and `*.py[cod]` to `.gitignore`.
+
+### What you did
+- Confirmed readiness to proceed before this phase.
+
+---
+
+## Phase 5 — Isolated Release Workflow
+
+### What the agent did
+- Created `.github/workflows/release.yml` with two strictly separated jobs, top-level `permissions: contents: read`, and per-tag `concurrency`:
+  - **`build-aab`** (`environment: production`):
+    - Resolves the tag from `inputs.tag` (`workflow_dispatch`) or `github.ref_name` (`push`), validates tag format, and checks out that exact tag.
+    - Verifies `tag == "v<versionName>"` against `app/build.gradle.kts` and exports `version_code`.
+    - Uses only official SHA-pinned actions (`actions/checkout`, `actions/setup-java`, `gradle/actions/setup-gradle`, `actions/upload-artifact`).
+    - Decodes `UPLOAD_KEYSTORE_BASE64` into `$RUNNER_TEMP/upload-keystore.jks` (`chmod 600`), passes signing env vars only to `./gradlew bundleRelease --no-daemon`, and removes the file in `if: always()`.
+    - Uploads only `app-release.aab` and `mapping.txt` with `retention-days: 1`.
+  - **`publish-release`** (`needs: build-aab`, `environment: production`, scoped `contents: write`, `attestations: write`, `id-token: write`):
+    - Never receives the Upload Keystore.
+    - Downloads only the two artifacts and installs Python packages with `pip install --require-hashes --no-deps -r scripts/requirements.txt`.
+    - Writes `PLAY_SERVICE_ACCOUNT_JSON` into `$RUNNER_TEMP/play-service-account.json` (`chmod 600`), runs `scripts/play_release.py`, and deletes the JSON file in `if: always()`.
+    - Runs Android SDK `apksigner verify --print-certs` and verifies the APK signer digest matches the public `vars.APP_SIGNING_CERT_SHA256`.
+    - Generates a `.apk.sha256` checksum file (basename only).
+    - Attests APK build provenance via `actions/attest-build-provenance`.
+    - Publishes the GitHub Release via `gh release create` with `--generate-notes`.
+- Scanned all changed files to confirm zero secrets or local paths, and validated YAML syntax.
+
+### What you did
+- Reviewed the implementation plan before moving to cloud/console administration.
+
+---
+
+## Phase 6 — Google Cloud & Play Console Setup
+
+### What the agent did
+- Guided you through the exact console locations, required scope, least-privilege Play permissions, and credential-hygiene rules.
+- Confirmed that the Google Cloud banner **"Automatically disable exposed service account keys"** is a normal informational safety notice (Google automatically disables keys accidentally leaked in public repos) and does not block key creation when following the initial Service Account JSON approach.
+
+### What you did
+1. **Google Cloud Console:**
+   - Selected/created a dedicated GCP project (`<gcp-project-id>`).
+   - Enabled **Google Play Android Developer API**.
+   - Created a dedicated Service Account (`<service-account-email>`) with **no broad GCP IAM roles**.
+   - Generated one JSON key and stored it outside the repository (`<path-to-service-account.json>`).
+2. **Google Play Console:**
+   - Opened **Users and permissions → Invite new users** and invited `<service-account-email>`.
+   - Scoped app permissions **only** to `<your.package.name>` with release permissions (view app information, manage testing tracks, release to production / exclude devices / use Play App Signing).
+   - Copied the **App signing key certificate SHA-256** fingerprint from **Test and release → Setup → App integrity → App signing key certificate** (not the Upload Key fingerprint).
+
+---
+
+## Phase 7 — GitHub Tag Ruleset & `production` Environment
+
+### What the agent did
+- Provided the exact ruleset settings, exact secret/variable names matching `.github/workflows/release.yml`, and safe macOS clipboard commands that never print secrets to the terminal or chat:
+
+```bash
+# Encode the Upload Keystore as a single-line base64 string straight to the clipboard
+base64 -i <path-to-upload-keystore.jks> | tr -d '\n' | pbcopy
+
+# Copy the Service Account JSON straight to the clipboard
+pbcopy < <path-to-service-account.json>
+```
+
+### What you did
+1. **Tag ruleset** (**Settings → Rules → Rulesets → New tag ruleset**):
+   - Target pattern: `v*`, Enforcement: **Active**.
+   - Rules: **Restrict creations**, **Restrict updates**, **Restrict deletions**.
+   - Bypass list: **Repository admin**.
+2. **`production` Environment** (**Settings → Environments → New environment → `production`**):
+   - Enabled **Required reviewers** and added the maintainer account.
+   - Restricted deployment branches/tags to **Tag pattern `v*` only**.
+3. **Environment secrets** (inside `production`, never repo-wide):
+   - `UPLOAD_KEYSTORE_BASE64`
+   - `UPLOAD_STORE_PASSWORD`
+   - `UPLOAD_KEY_ALIAS`
+   - `UPLOAD_KEY_PASSWORD`
+   - `PLAY_SERVICE_ACCOUNT_JSON`
+4. **Environment variable** (public metadata inside `production`):
+   - `APP_SIGNING_CERT_SHA256`
+5. Deleted the local downloaded Service Account JSON copy (or moved it to encrypted offline storage).
+
+---
+
+## Phase 8 — End-to-End Verification (PR → Test Release → Real Fix → Green Run)
+
+### Step 8.1 — Ship the pipeline without a version bump
+- **Agent:** Committed and pushed `feat/automated-play-release`, opened the pipeline PR (`PR #<N>`).
+- **You:** Verified the untrusted `CI` workflow passed with zero secrets and merged `PR #<N>` into `main`.
+
+### Step 8.2 — First dry-run test release (`track: internal`)
+- **Agent:** Opened a version-bump PR (`versionCode` +1, `versionName` bumped) so the Play Console would not reject a duplicate `versionCode`.
+- **You:** Verified CI and merged the bump PR.
+- **Agent:** Pulled `main`, created and pushed the matching tag `v<X.Y>`.
+- **You:** Cancelled the auto-queued `push` run (which defaults to `track: production` and stays safely paused at the approval gate), dispatched `release.yml` from **Tag `v<X.Y>`** with `track: internal` and `release_status: auto`, and approved both `production` Environment gates.
+
+### Step 8.3 — Real-world `apksigner` fix
+- The first `internal` run **succeeded** at uploading the `.aab` + `mapping.txt`, committing the release to Play Console, downloading the Play-signed universal APK, cleaning up the JSON key, and matching the exact App Signing SHA-256 — **and caught a real parsing bug**:
+  - Android SDK **`build-tools/37.0.0`** changed `apksigner verify --print-certs` output from `Signer #1 certificate SHA-256 digest: ...` to `V3.0 Signer: certificate SHA-256 digest: ...` (alongside a `Source Stamp Signer:` block).
+- **Agent:**
+  - Updated the `apksigner` parser in `.github/workflows/release.yml` to accept both `Signer #N` and `V*. Signer` formats, explicitly exclude `Source Stamp Signer`, and assert exactly **one unique** app signer digest matches `APP_SIGNING_CERT_SHA256` (avoiding `tr -d '[:space:]'`, which strips newlines before `sort -u`, by using `tr -d ': \t\r'`).
+  - Validated all 5 bash test cases locally (new `V3.0 Signer` + Source Stamp, classic `Signer #1`, multi-scheme same cert, mismatched multi-signer rejection, Source-Stamp-only rejection) plus YAML syntax.
+  - Opened the fix PR, waited for CI to pass, and merged it into `main`.
+
+### Step 8.4 — Clean green end-to-end release (`track: internal`)
+- **Agent:**
+  - Opened the next version-bump PR (`versionCode` +1, `versionName` bumped to `v<X.Y+1>`), waited for CI to pass, merged it, and pushed tag `v<X.Y+1>`.
+  - Cancelled the auto-triggered `push` run and dispatched `release.yml` with `--ref v<X.Y+1> -f tag=v<X.Y+1> -f track=internal -f release_status=auto`.
+- **You:** Approved both `production` Environment gates (`Build Signed AAB` and `Publish to Play & GitHub Release`) and confirmed the release appeared in Google Play Console.
+- **Agent:** Verified both jobs completed cleanly, Play-signed universal APK matched `APP_SIGNING_CERT_SHA256`, `.apk.sha256` and provenance attestation succeeded, and the GitHub Release published both assets.
+
+---
+
+## Real Gotchas Encountered (Worth Remembering)
+
+| Symptom | Root cause | Fix / Habit |
+| :--- | :--- | :--- |
+| `workflow_dispatch` on `Branch: main` fails in a few seconds | `production` Environment deployment rule allows **`v*` tags only**, evaluated against `github.ref` (not `inputs.tag`) | Always select **Use workflow from: Tag `v<X.Y>`** (or `gh workflow run release.yml --ref v<X.Y>`) |
+| Toast: *"There was a problem approving one of the gates"* | Both `build-aab` and `publish-release` declare `environment: production`; the second job only enters the gate queue after the first finishes | Refresh the run page; approve `Build Signed AAB`, then approve `Publish to Play & GitHub Release` when it transitions to `waiting` |
+| GCP banner: *"Automatically disable exposed service account keys"* | Standard Google Cloud notice warning that leaked keys in public repos are auto-disabled | Safe to proceed when storing the key only in GitHub Environment Secrets and deleting the local copy |
+| `apksigner` step exits 1 even though the digest matches | `build-tools/37.0.0` prints `V3.0 Signer:` + `Source Stamp Signer:` instead of `Signer #1` | Match both `Signer #N` and `V[0-9.]+ Signer:?`, exclude `Source Stamp Signer`, keep newlines (`tr -d ': \t\r'`) before `sort -u` |
+| Re-running a partially failed release fails on Play upload | Play API already committed `versionCode` during the earlier run | Do not re-upload the same `versionCode`; bump `versionCode` and `versionName` for a clean end-to-end re-run |
+
+## Final Post-Rollout Checks
+
+- [ ] On a physical Android device, test **both** cross-update directions (GitHub Release APK → Play Store update, and Play Store → higher-version GitHub Release APK).
+- [ ] Double-check the 40-character pinned action SHAs in `.github/workflows/ci.yml` and `.github/workflows/release.yml` periodically during maintenance:
+  ```bash
+  git ls-remote "https://github.com/<owner>/<repo>.git" "refs/tags/<tag>^{}" "refs/tags/<tag>" | tail -n 1
+  ```
+- [ ] Confirm your local downloaded `<path-to-service-account.json>` has been removed or moved to encrypted offline storage.
+- [ ] Track migrating Play API auth from a long-lived Service Account JSON secret to keyless GCP Workload Identity Federation (OIDC) as a future hardening step.
