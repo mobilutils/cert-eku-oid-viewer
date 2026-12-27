@@ -29,6 +29,11 @@ on:
           - auto
           - completed
           - draft
+      download_only:
+        description: 'Skip Play upload and only download Play-signed universal APK for an already-uploaded tag'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -40,6 +45,7 @@ concurrency:
 jobs:
   build-aab:
     name: Build Signed AAB
+    if: ${{ !(inputs.download_only == true || inputs.download_only == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -176,6 +182,7 @@ jobs:
   publish-release:
     name: Publish to Play & GitHub Release
     needs: build-aab
+    if: ${{ !failure() && !cancelled() && (needs.build-aab.result == 'success' || needs.build-aab.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
@@ -184,19 +191,84 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      - name: Resolve release tag
+        id: resolve
+        env:
+          BUILD_TAG: ${{ needs.build-aab.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TRACK: ${{ inputs.track }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BUILD_TAG" ]; then
+            TAG="$BUILD_TAG"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$REF_NAME"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          TARGET_TRACK="${INPUT_TRACK:-production}"
+          case "$TARGET_TRACK" in
+            internal|alpha|beta|production) ;;
+            *)
+              echo "::error::Invalid Google Play track '$TARGET_TRACK'. Allowed values: internal, alpha, beta, production."
+              exit 1
+              ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Checkout release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build-aab.outputs.tag }}
+          ref: ${{ steps.resolve.outputs.tag }}
           persist-credentials: false
 
+      - name: Verify release tag and version metadata
+        id: meta
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          BUILD_VERSION_CODE: ${{ needs.build-aab.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          GRADLE_FILE="app/build.gradle.kts"
+          VERSION_NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"' "$GRADLE_FILE" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          VERSION_CODE="$(grep -E '^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*[0-9]+' "$GRADLE_FILE" | head -n 1 | sed -E 's/.*=[[:space:]]*([0-9]+).*/\1/')"
+
+          if [ -z "$VERSION_NAME" ] || [ -z "$VERSION_CODE" ]; then
+            echo "::error::Could not extract versionName or versionCode from $GRADLE_FILE"
+            exit 1
+          fi
+
+          EXPECTED_TAG="v${VERSION_NAME}"
+          if [ "$RELEASE_TAG" != "$EXPECTED_TAG" ]; then
+            echo "::error::Release tag '$RELEASE_TAG' does not match versionName '$VERSION_NAME' (expected '$EXPECTED_TAG')."
+            exit 1
+          fi
+
+          if [ -n "$BUILD_VERSION_CODE" ] && [ "$BUILD_VERSION_CODE" != "$VERSION_CODE" ]; then
+            echo "::error::Version code mismatch between build-aab ($BUILD_VERSION_CODE) and checked-out tag ($VERSION_CODE)."
+            exit 1
+          fi
+
+          echo "Verified tag $RELEASE_TAG matches versionName=$VERSION_NAME, versionCode=$VERSION_CODE"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
       - name: Download AAB artifact
+        if: ${{ !(inputs.download_only == true || inputs.download_only == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: app-release-aab
           path: ${{ runner.temp }}/artifacts/aab
 
       - name: Download R8 mapping artifact
+        if: ${{ !(inputs.download_only == true || inputs.download_only == 'true') }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: r8-mapping
@@ -215,10 +287,11 @@ jobs:
       - name: Upload to Google Play and download universal APK
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          RELEASE_TAG: ${{ needs.build-aab.outputs.tag }}
-          VERSION_CODE: ${{ needs.build-aab.outputs.version_code }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           INPUT_TRACK: ${{ inputs.track }}
           INPUT_STATUS: ${{ inputs.release_status }}
+          DOWNLOAD_ONLY: ${{ inputs.download_only }}
         run: |
           set -euo pipefail
           if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
@@ -243,14 +316,23 @@ jobs:
           mkdir -p "$RELEASE_DIR"
           APK_PATH="$RELEASE_DIR/cert-eku-oid-viewer-${RELEASE_TAG}.apk"
 
-          GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" python scripts/play_release.py \
-            --aab "$RUNNER_TEMP/artifacts/aab/app-release.aab" \
-            --mapping "$RUNNER_TEMP/artifacts/mapping/mapping.txt" \
-            --expected-version-code "$VERSION_CODE" \
-            --release-name "$RELEASE_TAG" \
-            --track "$TARGET_TRACK" \
-            --release-status "$REQUESTED_STATUS" \
-            --output-apk "$APK_PATH"
+          if [ "${DOWNLOAD_ONLY:-false}" = "true" ]; then
+            GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" python scripts/play_release.py \
+              --download-only \
+              --expected-version-code "$VERSION_CODE" \
+              --release-name "$RELEASE_TAG" \
+              --track "$TARGET_TRACK" \
+              --output-apk "$APK_PATH"
+          else
+            GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" python scripts/play_release.py \
+              --aab "$RUNNER_TEMP/artifacts/aab/app-release.aab" \
+              --mapping "$RUNNER_TEMP/artifacts/mapping/mapping.txt" \
+              --expected-version-code "$VERSION_CODE" \
+              --release-name "$RELEASE_TAG" \
+              --track "$TARGET_TRACK" \
+              --release-status "$REQUESTED_STATUS" \
+              --output-apk "$APK_PATH"
+          fi
 
       - name: Remove ephemeral Play service account credentials
         if: always()
@@ -260,7 +342,7 @@ jobs:
       - name: Verify Play App Signing certificate SHA-256
         env:
           EXPECTED_SHA256: ${{ vars.APP_SIGNING_CERT_SHA256 }}
-          RELEASE_TAG: ${{ needs.build-aab.outputs.tag }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
           if [ -z "$EXPECTED_SHA256" ]; then
@@ -320,7 +402,7 @@ jobs:
 
       - name: Generate SHA-256 checksum file
         env:
-          RELEASE_TAG: ${{ needs.build-aab.outputs.tag }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/release-assets"
@@ -331,12 +413,12 @@ jobs:
       - name: Attest APK build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/release-assets/cert-eku-oid-viewer-${{ needs.build-aab.outputs.tag }}.apk
+          subject-path: ${{ runner.temp }}/release-assets/cert-eku-oid-viewer-${{ steps.meta.outputs.tag }}.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.build-aab.outputs.tag }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
           RELEASE_DIR="$RUNNER_TEMP/release-assets"

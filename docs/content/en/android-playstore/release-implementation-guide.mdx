@@ -72,9 +72,10 @@ Create `.github/workflows/ci.yml` for continuous verification of pull requests a
 - **Secrets / Environments:** **None** — this workflow must never access signing credentials or the `production` Environment.
 - **Actions:** Pin every action to a **full 40-character commit SHA**:
   - `actions/checkout`
+  - `actions/setup-python` (Python 3.12 with hash-pinned `scripts/requirements.txt`)
   - `actions/setup-java` (Temurin JDK 17)
   - `gradle/actions/setup-gradle`
-- **Checks:** Run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
+- **Checks:** Run `python -m unittest discover -s scripts -p "test_*.py" -v` and `./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease --no-daemon`.
 
 ## Play Upload and Universal APK Script
 
@@ -83,14 +84,16 @@ To avoid supply-chain risk from third-party community GitHub Actions, implement 
 ### Script Responsibilities
 
 1. **Authenticate** with scope `https://www.googleapis.com/auth/androidpublisher` via `GOOGLE_APPLICATION_CREDENTIALS` (pointing to a temporary file outside the workspace, deleted in `if: always()`).
-2. **Create an edit session** (`edits.insert`) for `io.github.mobilutils.cert_eku_oid_viewer`.
-3. **Upload the bundle** (`edits.bundles.upload`) and assert the returned `versionCode` matches the expected build `versionCode`.
+2. **Create an edit session** (`edits.insert`) for `io.github.mobilutils.cert_eku_oid_viewer` and inspect existing bundles/tracks (`edits.bundles.list`, `edits.tracks.list`):
+   - **Safe auto-recovery:** If the expected `versionCode` is already committed on the target track for the same `release_name` (or an identical AAB SHA-256), discard the read-only edit and proceed directly to universal APK download.
+   - **Forgotten `versionCode` guard:** If `versionCode` already belongs to a *different* release with a different AAB SHA-256, fail loudly instead of publishing a stale APK under a new tag.
+3. **Upload the bundle** (`edits.bundles.upload`, unless already present in Play's bundle library for the same release) and assert the returned `versionCode` matches `--expected-version-code`.
 4. **Upload R8/ProGuard deobfuscation mappings** (`edits.deobfuscationfiles.upload`, type `proguard`) for crash and ANR symbolication.
 5. **Assign the release to the target track** (default `production`, configurable via workflow input):
-   - Try `status: "completed"` first (unless `draft` was explicitly requested).
-   - **Draft-app resilience:** If Google Play rejects `completed` because initial store onboarding is still unpublished (`Only releases with status draft may be created on draft app`), retry with `status: "draft"` and emit a clear notice to `$GITHUB_STEP_SUMMARY` so the release awaits one-click rollout in Play Console without failing the pipeline.
+   - Try `status: "completed"` first (unless `draft` was explicitly requested) and run `edits.validate` before `edits.commit`.
+   - **Draft-app resilience:** If Google Play rejects `completed` because initial store onboarding is still unpublished (`Only releases with status draft may be created on draft app`), update the active open edit when caught during validation — or discard the failed edit and retry in a fresh edit (reusing any retained bundle via `edits.bundles.list`) if `edits.commit` itself rejected it — with `status: "draft"`, and emit a clear notice to `$GITHUB_STEP_SUMMARY`.
 6. **Commit the edit** (`edits.commit`).
-7. **Poll for the Play-signed universal APK:** call `generatedApks.list(packageName, versionCode)` with exponential backoff (up to 5 minutes) until `generatedUniversalApk.downloadId` is available, then download it via `generatedApks.download`.
+7. **Poll for the Play-signed universal APK (or run `--download-only` / `--skip-upload`):** call `generatedApks.list(packageName, versionCode)` with exponential backoff (up to 5 minutes) until `generatedUniversalApk.downloadId` is available, then download it via `generatedApks.download_media`. If polling times out after a Play commit, print clear recovery commands so maintainers recover without bumping `versionCode`.
 
 ## Isolated Release Workflow
 
@@ -104,6 +107,7 @@ Create `.github/workflows/release.yml` using two strictly separated jobs.
     - `tag` (release tag to build and publish)
     - `track` (defaults to `production`)
     - `release_status` (defaults to `auto`)
+    - `download_only` (defaults to `false`; when `true`, skips `build-aab` / Upload Keystore exposure and runs `play_release.py --download-only` in `publish-release` to recover universal APK download and GitHub Release publication for an already-uploaded tag)
 - **Top-level permissions:** `permissions: contents: read` (least privilege).
 
 ### Job: `build-aab`
@@ -185,6 +189,7 @@ Before considering the rollout complete:
 
 ## Maintenance and Emergency Fallback
 
+- **If universal APK polling times out after Google Play commit:** Do **not** bump `versionCode` just to publish the GitHub Release. Either click **Re-run failed jobs** on the workflow run (auto-recovery detects the committed `versionCode` for the matching release and skips duplicate upload) or trigger `workflow_dispatch` from the release tag (`--ref v<X.Y>`) with `download_only=true`.
 - **If CI secrets may be compromised:** Revoke and rotate the **Service Account JSON key** immediately, and request an **Upload Key reset** in Google Play Console. Installed users remain unaffected because the App Signing Key never leaves cold storage.
 - **If an urgent GitHub Release is needed while Play API is unavailable:** You can sign a universal `.apk` locally offline with your cold-storage App Signing Key using `apksigner`, verify its SHA-256 certificate digest matches Google Play's App Signing certificate, and publish it manually — keeping `versionCode` monotonic with future Play releases.
 - **Future hardening:** Track migrating Play API authentication from a long-lived Service Account JSON secret to keyless GCP Workload Identity Federation (OIDC).
