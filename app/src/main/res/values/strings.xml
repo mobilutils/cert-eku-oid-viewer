@@ -122,4 +122,16 @@
     <string name="ca_empty_system">No System CA certificates found.</string>
     <string name="ca_empty_search">No matching CA certificates.</string>
     <string name="ca_load_error">Failed to read AndroidCAStore: %1$s</string>
+    <string name="ca_expires_label">Expires: %1$s</string>
+
+    <!-- ViewModel messages -->
+    <string name="msg_no_cert_selected_disallow">No certificate selected. Note: MDM policy DISALLOW_CONFIG_CREDENTIALS is active in this profile.</string>
+    <string name="err_no_chain_for_alias">No accessible certificate chain was found for this alias in the active profile. If it has not been granted to this app yet, use the system KeyChain picker.</string>
+    <string name="err_keychain_access">KeyChain access error: %1$s</string>
+    <string name="err_keychain_unreadable">Unable to read credential</string>
+    <string name="err_access_denied_alias">Access denied for this certificate alias in the current profile.</string>
+    <string name="err_loading_interrupted">Certificate loading was interrupted.</string>
+    <string name="err_parse_cert">Failed to parse certificate: %1$s</string>
+    <string name="err_ca_unavailable">Selected CA certificate is no longer available in AndroidCAStore.</string>
+    <string name="err_parse_ca">Failed to parse CA certificate: %1$s</string>
 </resources>

@@ -342,7 +342,10 @@ private fun TrustedCaListItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Expires: ${CA_EXPIRY_FORMATTER.withZone(ZoneId.systemDefault()).format(summary.notAfter)}",
+                text = stringResource(
+                    R.string.ca_expires_label,
+                    CA_EXPIRY_FORMATTER.withZone(ZoneId.systemDefault()).format(summary.notAfter),
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

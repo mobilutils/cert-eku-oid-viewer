@@ -16,15 +16,12 @@ Save the following as `openssl.cnf`:
 ```ini
 [req]
 distinguished_name = req_dn
-req_extensions = v3_req
+x509_extensions = v3_ext
 
 [req_dn]
 CN = your@email.com
 
-[v3_req]
-extendedKeyUsage = anyExtendedKeyUsage
-
-[anyExtendedKeyUsage]
+[v3_ext]
 extendedKeyUsage = 2.5.29.37.0
 ```
 
@@ -36,7 +33,6 @@ openssl req -x509 \
   -keyout key.pem -out cert.pem \
   -days 365 -nodes \
   -config openssl.cnf \
-  -addext "extendedKeyUsage = 2.5.29.37.0" \
   -subj "/CN=your@email.com"
 ```
 
