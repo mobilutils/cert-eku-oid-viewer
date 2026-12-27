@@ -28,6 +28,7 @@ import argparse
 import copy
 import hashlib
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -46,6 +47,9 @@ POLL_INITIAL_DELAY_SECONDS = 5.0
 POLL_MAX_DELAY_SECONDS = 30.0
 POLL_BACKOFF_FACTOR = 1.5
 TRANSIENT_HTTP_STATUSES = {404, 409, 429, 500, 502, 503, 504}
+MAX_PLAY_RELEASE_NOTES_UNITS = 500
+LOCALE_DIR_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+CHANGELOG_FILE_PATTERN = re.compile(r"^(?:default|[1-9][0-9]*)\.txt$")
 
 
 def _http_error_text(err: HttpError) -> str:
@@ -57,6 +61,158 @@ def _http_error_text(err: HttpError) -> str:
 
 def _is_draft_app_error(err: HttpError) -> bool:
     return DRAFT_APP_ERROR_SUBSTRING in _http_error_text(err).lower()
+
+
+def _is_unsupported_release_notes_error(err: HttpError) -> bool:
+    if getattr(err.resp, "status", None) != 400:
+        return False
+    text = _http_error_text(err).lower()
+    return "releasenotes" in text or (
+        "language" in text and ("not supported" in text or "invalid" in text or "unsupported" in text)
+    )
+
+
+def _utf16_code_units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def validate_release_note_text(text: str, source_label: str) -> str:
+    cleaned = text.strip()
+    utf16_len = _utf16_code_units(cleaned)
+    char_len = len(cleaned)
+    if utf16_len > MAX_PLAY_RELEASE_NOTES_UNITS or char_len > MAX_PLAY_RELEASE_NOTES_UNITS:
+        raise ValueError(
+            f"Play release notes in {source_label} exceed {MAX_PLAY_RELEASE_NOTES_UNITS} "
+            f"characters/UTF-16 units (len={char_len}, utf16={utf16_len})."
+        )
+    if "<" in cleaned or ">" in cleaned:
+        raise ValueError(
+            f"Play release notes in {source_label} must be plain text without '<' or '>' "
+            f"angle brackets."
+        )
+    return cleaned
+
+
+def validate_all_metadata_changelogs(metadata_dir: Path) -> int:
+    if not metadata_dir.is_dir():
+        raise ValueError(f"Metadata directory does not exist: {metadata_dir}")
+    validated_count = 0
+    for locale_dir in sorted(metadata_dir.iterdir()):
+        if not locale_dir.is_dir() or locale_dir.name.startswith("."):
+            continue
+        if not LOCALE_DIR_PATTERN.match(locale_dir.name):
+            raise ValueError(
+                f"Invalid BCP-47 locale directory name under {metadata_dir}: '{locale_dir.name}'"
+            )
+        changelogs_dir = locale_dir / "changelogs"
+        if not changelogs_dir.is_dir():
+            continue
+        for note_file in sorted(changelogs_dir.iterdir()):
+            if not note_file.is_file() or note_file.name.startswith("."):
+                continue
+            if not CHANGELOG_FILE_PATTERN.match(note_file.name):
+                raise ValueError(
+                    f"Invalid changelog filename '{note_file}': expected '<versionCode>.txt' or 'default.txt'."
+                )
+            raw = note_file.read_text(encoding="utf-8")
+            validate_release_note_text(raw, str(note_file))
+            validated_count += 1
+    return validated_count
+
+
+def load_release_notes_from_metadata(
+    metadata_dir: Path | None,
+    version_code: int,
+) -> list[dict[str, str]]:
+    if metadata_dir is None or not metadata_dir.is_dir():
+        return []
+    notes: list[dict[str, str]] = []
+    for locale_dir in sorted(metadata_dir.iterdir()):
+        if not locale_dir.is_dir() or not LOCALE_DIR_PATTERN.match(locale_dir.name):
+            continue
+        changelogs_dir = locale_dir / "changelogs"
+        if not changelogs_dir.is_dir():
+            continue
+        version_file = changelogs_dir / f"{version_code}.txt"
+        default_file = changelogs_dir / "default.txt"
+        chosen = version_file if version_file.is_file() else (default_file if default_file.is_file() else None)
+        if chosen is None:
+            continue
+        cleaned = validate_release_note_text(chosen.read_text(encoding="utf-8"), str(chosen))
+        if not cleaned:
+            continue
+        notes.append({"language": locale_dir.name, "text": cleaned})
+    return notes
+
+
+def _get_active_listing_locales(
+    edits: Any,
+    package_name: str,
+    edit_id: str,
+) -> list[str] | None:
+    listings_fn = getattr(edits, "listings", None)
+    if listings_fn is None:
+        return None
+    try:
+        resp = listings_fn().list(packageName=package_name, editId=edit_id).execute()
+    except HttpError as err:
+        print(
+            f"Warning: could not query active Play Store Listing locales "
+            f"(will attempt configured release note locales directly): {_http_error_text(err)}",
+            file=sys.stderr,
+        )
+        return None
+    locales = [
+        str(item["language"]).strip()
+        for item in (resp.get("listings") or [])
+        if isinstance(item, dict) and str(item.get("language") or "").strip()
+    ]
+    return locales or None
+
+
+def _filter_release_notes_for_active_listings(
+    release_notes: list[dict[str, str]],
+    active_locales: list[str] | None,
+) -> list[dict[str, str]]:
+    if not release_notes or not active_locales:
+        return copy.deepcopy(release_notes)
+
+    canonical_by_lower = {loc.lower(): loc for loc in active_locales}
+    matched_notes: list[dict[str, str]] = []
+    used_active_lower: set[str] = set()
+    unmatched_notes: list[dict[str, str]] = []
+
+    for entry in release_notes:
+        lang = entry["language"]
+        canonical = canonical_by_lower.get(lang.lower())
+        if canonical is not None:
+            matched_notes.append({"language": canonical, "text": entry["text"]})
+            used_active_lower.add(canonical.lower())
+        else:
+            unmatched_notes.append(entry)
+
+    for entry in unmatched_notes:
+        lang = entry["language"]
+        primary = lang.split("-", 1)[0].lower()
+        candidates = [
+            loc
+            for loc in active_locales
+            if loc.lower() not in used_active_lower and loc.split("-", 1)[0].lower() == primary
+        ]
+        if len(candidates) == 1:
+            target_loc = candidates[0]
+            print(
+                f"Mapping Play release notes locale '{lang}' to active Store Listing locale '{target_loc}'."
+            )
+            matched_notes.append({"language": target_loc, "text": entry["text"]})
+            used_active_lower.add(target_loc.lower())
+        else:
+            print(
+                f"Skipping Play release notes for locale '{lang}' "
+                f"(not active in Play Store Listing locales: {active_locales})."
+            )
+
+    return matched_notes
 
 
 def _sha256_file(path: Path) -> str:
@@ -170,12 +326,15 @@ def _build_track_releases(
     release_name: str,
     status: str,
     allow_replace_staged: bool = False,
+    release_notes: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     new_release: dict[str, Any] = {
         "name": release_name,
         "versionCodes": [str(version_code)],
         "status": status,
     }
+    if release_notes:
+        new_release["releaseNotes"] = copy.deepcopy(release_notes)
 
     if status == "draft":
         preserved: list[dict[str, Any]] = []
@@ -240,6 +399,7 @@ def _update_track(
     status: str,
     existing_releases: list[dict[str, Any]] | None = None,
     allow_replace_staged: bool = False,
+    release_notes: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     prior_releases = (
         existing_releases
@@ -253,6 +413,7 @@ def _update_track(
         release_name=release_name,
         status=status,
         allow_replace_staged=allow_replace_staged,
+        release_notes=release_notes,
     )
     edits.tracks().update(
         packageName=package_name,
@@ -373,6 +534,7 @@ def upload_and_commit(
     release_name: str,
     requested_status: str,
     allow_replace_staged: bool = False,
+    release_notes: list[dict[str, str]] | None = None,
 ) -> str:
     edits = service.edits()
     edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
@@ -473,27 +635,74 @@ def upload_and_commit(
             skip_bundle_upload=skip_bundle_upload,
         )
 
+        effective_notes: list[dict[str, str]] = []
+        if release_notes:
+            active_locales = _get_active_listing_locales(edits, package_name, edit_id)
+            effective_notes = _filter_release_notes_for_active_listings(
+                release_notes, active_locales
+            )
+            if effective_notes:
+                langs = ", ".join(item["language"] for item in effective_notes)
+                print(f"Attaching Play release notes for locale(s): {langs}")
+
+        def _update_and_validate_with_note_fallback(
+            current_edit_id: str,
+            status_to_apply: str,
+            track_snapshot: list[dict[str, Any]],
+        ) -> list[dict[str, Any]]:
+            nonlocal effective_notes
+            while True:
+                try:
+                    committed = _update_track(
+                        edits,
+                        package_name,
+                        current_edit_id,
+                        track,
+                        expected_version_code,
+                        release_name,
+                        status_to_apply,
+                        existing_releases=track_snapshot,
+                        allow_replace_staged=allow_replace_staged,
+                        release_notes=effective_notes,
+                    )
+                    print(
+                        f"Assigned release '{release_name}' to track '{track}' "
+                        f"with status='{status_to_apply}'."
+                    )
+                    edits.validate(packageName=package_name, editId=current_edit_id).execute()
+                    return committed
+                except HttpError as note_err:
+                    if effective_notes and _is_unsupported_release_notes_error(note_err):
+                        en_only = [
+                            n for n in effective_notes if n["language"].lower() == "en-us"
+                        ]
+                        if len(effective_notes) > 1 and en_only and en_only != effective_notes:
+                            print(
+                                f"Warning: Play rejected one or more release note locales; "
+                                f"retrying with en-US only: {_http_error_text(note_err)}",
+                                file=sys.stderr,
+                            )
+                            effective_notes = en_only
+                            continue
+                        print(
+                            f"Warning: Play rejected release notes payload; retrying without "
+                            f"releaseNotes: {_http_error_text(note_err)}",
+                            file=sys.stderr,
+                        )
+                        effective_notes = []
+                        continue
+                    raise
+
         applied_status = initial_status
         fell_back_to_draft = False
         commit_attempted = False
 
         try:
-            committed_releases = _update_track(
-                edits,
-                package_name,
+            committed_releases = _update_and_validate_with_note_fallback(
                 edit_id,
-                track,
-                expected_version_code,
-                release_name,
                 applied_status,
-                existing_releases=existing_track_releases,
-                allow_replace_staged=allow_replace_staged,
+                existing_track_releases,
             )
-            print(
-                f"Assigned release '{release_name}' to track '{track}' "
-                f"with status='{applied_status}'."
-            )
-            edits.validate(packageName=package_name, editId=edit_id).execute()
             commit_attempted = True
             edits.commit(packageName=package_name, editId=edit_id).execute()
         except HttpError as err:
@@ -511,18 +720,11 @@ def upload_and_commit(
                         "updating active edit to status='draft'.",
                         file=sys.stderr,
                     )
-                    committed_releases = _update_track(
-                        edits,
-                        package_name,
+                    committed_releases = _update_and_validate_with_note_fallback(
                         edit_id,
-                        track,
-                        expected_version_code,
-                        release_name,
                         applied_status,
-                        existing_releases=existing_track_releases,
-                        allow_replace_staged=allow_replace_staged,
+                        existing_track_releases,
                     )
-                    edits.validate(packageName=package_name, editId=edit_id).execute()
                     edits.commit(packageName=package_name, editId=edit_id).execute()
                 else:
                     print(
@@ -548,18 +750,11 @@ def upload_and_commit(
                         expected_version_code=expected_version_code,
                         skip_bundle_upload=(retained_bundle is not None),
                     )
-                    committed_releases = _update_track(
-                        edits,
-                        package_name,
+                    committed_releases = _update_and_validate_with_note_fallback(
                         edit_id,
-                        track,
-                        expected_version_code,
-                        release_name,
                         applied_status,
-                        existing_releases=retry_track_releases,
-                        allow_replace_staged=allow_replace_staged,
+                        retry_track_releases,
                     )
-                    edits.validate(packageName=package_name, editId=edit_id).execute()
                     edits.commit(packageName=package_name, editId=edit_id).execute()
             else:
                 raise
@@ -567,6 +762,9 @@ def upload_and_commit(
         print(f"Committed Play edit {edit_id} (track='{track}', status='{applied_status}').")
 
         extra_notes = ""
+        if effective_notes:
+            langs = ", ".join(item["language"] for item in effective_notes)
+            extra_notes += f"\n- **Release notes locales:** `{langs}`"
         preserved_count = max(0, len(committed_releases) - 1)
         if preserved_count:
             extra_notes += f"\n- **Preserved existing track entries:** `{preserved_count}`"
@@ -773,6 +971,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Max seconds to poll for generatedUniversalApk (default: 300)",
     )
     parser.add_argument(
+        "--metadata-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Optional Fastlane-style Android metadata directory "
+            "(e.g. fastlane/metadata/android) containing <locale>/changelogs/<versionCode>.txt"
+        ),
+    )
+    parser.add_argument(
         "--allow-replace-staged",
         action="store_true",
         help=(
@@ -823,6 +1030,16 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
 
+    release_notes: list[dict[str, str]] = []
+    if not args.download_only and args.metadata_dir is not None:
+        try:
+            release_notes = load_release_notes_from_metadata(
+                args.metadata_dir, args.expected_version_code
+            )
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            print(f"Error loading Play release notes: {exc}", file=sys.stderr)
+            return 1
+
     play_committed = False
     applied_status = "download_only"
 
@@ -844,6 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
                 release_name=args.release_name,
                 requested_status=args.release_status,
                 allow_replace_staged=args.allow_replace_staged,
+                release_notes=release_notes,
             )
             play_committed = True
 

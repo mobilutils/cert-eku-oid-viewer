@@ -119,6 +119,8 @@ class FakePlayService:
         *,
         existing_bundles: list[dict[str, Any]] | None = None,
         existing_tracks: list[dict[str, Any]] | None = None,
+        listing_locales: list[str] | None = None,
+        listings_error: Exception | None = None,
         uploaded_version_code: int = 28,
         track_get_error: Exception | None = None,
         validate_errors: list[Exception | None] | None = None,
@@ -129,6 +131,10 @@ class FakePlayService:
     ) -> None:
         self.bundles_library: list[dict[str, Any]] = copy.deepcopy(existing_bundles or [])
         self.tracks_state: list[dict[str, Any]] = copy.deepcopy(existing_tracks or [])
+        self.listing_locales: list[str] | None = (
+            list(listing_locales) if listing_locales is not None else None
+        )
+        self.listings_error = listings_error
         self.uploaded_version_code = uploaded_version_code
         self.track_get_error = track_get_error
         self.validate_errors: list[Exception | None] = list(validate_errors or [])
@@ -288,6 +294,26 @@ class FakePlayService:
                         return _Exec(_run)
 
                 return DeobfResource()
+
+            def listings(self) -> Any:
+                class ListingsResource:
+                    def list(self, packageName: str, editId: str) -> _Exec:
+                        def _run() -> dict[str, Any]:
+                            parent._assert_edit_open(editId)
+                            if parent.listings_error is not None:
+                                raise parent.listings_error
+                            if parent.listing_locales is None:
+                                return {"listings": []}
+                            return {
+                                "listings": [
+                                    {"language": loc, "title": "Cert Viewer"}
+                                    for loc in parent.listing_locales
+                                ]
+                            }
+
+                        return _Exec(_run)
+
+                return ListingsResource()
 
             def tracks(self) -> Any:
                 class TracksResource:
@@ -1077,6 +1103,141 @@ class PlayReleaseTests(unittest.TestCase):
         for argv in cases:
             with self.subTest(argv=argv), mock.patch("sys.stderr", io.StringIO()):
                 self.assertEqual(play_release.main(argv), 1)
+
+    def test_release_notes_loaded_filtered_to_active_listings_and_mapped_by_primary_lang(
+        self,
+    ) -> None:
+        meta_dir = self.tmp / "fastlane" / "metadata" / "android"
+        (meta_dir / "en-US" / "changelogs").mkdir(parents=True)
+        (meta_dir / "en-US" / "changelogs" / "28.txt").write_text(
+            "English v1.27 notes\n", encoding="utf-8"
+        )
+        (meta_dir / "en-US" / "changelogs" / "default.txt").write_text(
+            "Fallback notes\n", encoding="utf-8"
+        )
+        (meta_dir / "fr-FR" / "changelogs").mkdir(parents=True)
+        (meta_dir / "fr-FR" / "changelogs" / "default.txt").write_text(
+            "Notes par defaut FR\n", encoding="utf-8"
+        )
+        (meta_dir / "de-DE" / "changelogs").mkdir(parents=True)
+        (meta_dir / "de-DE" / "changelogs" / "28.txt").write_text(
+            "Deutsch Notizen\n", encoding="utf-8"
+        )
+
+        # Play Console has en-GB (primary match for en-US) and fr-FR (exact), but NOT de-DE.
+        service = FakePlayService(listing_locales=["en-GB", "fr-FR"])
+        with mock.patch.object(play_release, "_build_service", return_value=service):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--metadata-dir",
+                    str(meta_dir),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        rel = service.track_updates[0][2]["releases"][0]
+        self.assertEqual(
+            rel["releaseNotes"],
+            [
+                {"language": "fr-FR", "text": "Notes par defaut FR"},
+                {"language": "en-GB", "text": "English v1.27 notes"},
+            ],
+        )
+        self.assertIn("Release notes locales:** `fr-FR, en-GB`", self.summary_path.read_text())
+
+    def test_release_notes_fallback_when_listings_forbidden_and_locale_rejected_on_validate(
+        self,
+    ) -> None:
+        meta_dir = self.tmp / "fastlane" / "metadata" / "android"
+        (meta_dir / "en-US" / "changelogs").mkdir(parents=True)
+        (meta_dir / "en-US" / "changelogs" / "28.txt").write_text("EN notes", encoding="utf-8")
+        (meta_dir / "fr-FR" / "changelogs").mkdir(parents=True)
+        (meta_dir / "fr-FR" / "changelogs" / "28.txt").write_text("FR notes", encoding="utf-8")
+
+        service = FakePlayService(
+            listings_error=_make_http_error(403, "Insufficient permissions to list store listings."),
+            validate_errors=[
+                _make_http_error(400, "Language fr-FR is not supported for releaseNotes."),
+                None,
+            ],
+        )
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(play_release, "_build_service", return_value=service),
+            mock.patch("sys.stderr", stderr),
+        ):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--metadata-dir",
+                    str(meta_dir),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(service.track_updates), 2)
+        self.assertEqual(
+            service.track_updates[1][2]["releases"][0]["releaseNotes"],
+            [{"language": "en-US", "text": "EN notes"}],
+        )
+
+    def test_release_notes_validation_rejects_over_500_utf16_units_and_angle_brackets(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(ValueError, "exceed 500"):
+            play_release.validate_release_note_text("a" * 501, "too_long.txt")
+        # 251 supplementary-plane emojis = 502 UTF-16 code units (> 500 Play limit)
+        with self.assertRaisesRegex(ValueError, "exceed 500"):
+            play_release.validate_release_note_text("\U0001F512" * 251, "emoji.txt")
+        with self.assertRaisesRegex(ValueError, "without '<' or '>'"):
+            play_release.validate_release_note_text("Fixed <24h expiry bug", "brackets.txt")
+
+        bad_meta = self.tmp / "bad_meta"
+        (bad_meta / "en-US" / "changelogs").mkdir(parents=True)
+        (bad_meta / "en-US" / "changelogs" / "28.txt").write_text("bad <tag>", encoding="utf-8")
+        with mock.patch("sys.stderr", io.StringIO()):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--metadata-dir",
+                    str(bad_meta),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+        self.assertEqual(rc, 1)
+
+    def test_repository_fastlane_changelogs_are_valid(self) -> None:
+        repo_meta = SCRIPTS_DIR.parent / "fastlane" / "metadata" / "android"
+        self.assertTrue(repo_meta.is_dir(), f"Expected metadata directory at {repo_meta}")
+        count = play_release.validate_all_metadata_changelogs(repo_meta)
+        self.assertGreaterEqual(count, 1)
 
 
 if __name__ == "__main__":
