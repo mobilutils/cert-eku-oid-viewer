@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -1496,8 +1497,10 @@ private fun RdnAttributeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCopy(header, attr.value) }
             .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         DisableSelection {
             Row(
@@ -1550,8 +1553,10 @@ private fun AlternativeNameRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable { onCopy(entry.typeLabel, entry.value) }
             .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         DisableSelection {
             Row(
@@ -1769,7 +1774,7 @@ private fun ExtensionRow(
                 }
                 IconButton(
                     onClick = { onCopy("${ext.label} (Decoded)", ext.decodedValue) },
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_copy),
@@ -1784,6 +1789,7 @@ private fun ExtensionRow(
         // Row 2: OID line with dedicated tap-to-copy target
         Row(
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .clickable { onCopy("OID", ext.oid) }
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1839,8 +1845,9 @@ private fun ExtensionRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clickable { showFullDecoded = !showFullDecoded }
-                                .padding(vertical = 6.dp),
+                                .wrapContentHeight(Alignment.CenterVertically),
                         )
                     }
                     if (hasHex) {
@@ -1853,8 +1860,9 @@ private fun ExtensionRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clickable { showHex = !showHex }
-                                .padding(vertical = 6.dp),
+                                .wrapContentHeight(Alignment.CenterVertically),
                         )
                         if (showHex) {
                             Text(
@@ -1862,8 +1870,9 @@ private fun ExtensionRow(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
+                                    .heightIn(min = 48.dp)
                                     .clickable { onCopy("${ext.label} (Hex)", ext.fullHex) }
-                                    .padding(vertical = 6.dp),
+                                    .wrapContentHeight(Alignment.CenterVertically),
                             )
                         }
                     }
@@ -2001,6 +2010,7 @@ private fun CollapsibleSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onToggle)
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2066,8 +2076,17 @@ private fun FieldRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onCopy != null) Modifier.clickable { onCopy() } else Modifier)
+            .then(
+                if (onCopy != null) {
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable { onCopy() }
+                } else {
+                    Modifier
+                }
+            )
             .padding(vertical = 5.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         DisableSelection {
             Row(
@@ -2170,8 +2189,8 @@ internal fun CompactSearchField(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 38.dp)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -2208,7 +2227,7 @@ internal fun CompactSearchField(
                 if (query.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(48.dp)
                             .clickable { onQueryChange("") },
                         contentAlignment = Alignment.Center,
                     ) {
