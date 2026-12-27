@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -118,6 +119,47 @@ class CertDetailScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.section_all_extensions)).assertIsDisplayed()
         composeRule.onNodeWithText("1.3.6.1.4.1.32473.1.1").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailScreenTogglesExpandCollapseAllAndShowsNoMatchMessage() {
+        val parsed = buildSampleParsedCert(
+            alias = "user:expand-test",
+            cn = "expand.corp.example",
+            includePrivateOid = true,
+        )
+        val viewModel = CertViewModel(app, singleCertRepo(parsed))
+
+        composeRule.setContent {
+            CertificateViewerTheme {
+                CertDetailScreen(
+                    viewModel = viewModel,
+                    onLaunchKeyChainPicker = {},
+                )
+            }
+        }
+
+        composeRule.runOnIdle { viewModel.selectTrustedCa("user:expand-test") }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("expand.corp.example").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeRule.onNodeWithContentDescription(app.getString(R.string.action_expand_all))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(app.getString(R.string.action_collapse_all))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription(app.getString(R.string.search_oids_placeholder))
+            .performTextInput("zzzz-no-match-999")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(app.getString(R.string.no_matching_fields, "zzzz-no-match-999"))
+            .assertIsDisplayed()
     }
 
     @Test
