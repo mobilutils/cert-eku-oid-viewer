@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.mobilutils.cert_eku_oid_viewer"
         minSdk = 28
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.23"
+        versionCode = 25
+        versionName = "1.24"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,6 +62,11 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "Release signing config is incomplete or keystore file is missing; " +
+                        "release artifacts will be built UNSIGNED."
+                )
             }
             isMinifyEnabled = true
             isShrinkResources = true
