@@ -1,0 +1,98 @@
+---
+title: Correspondance des OID & Sources
+description: Fonctionnement de la résolution hors ligne des OID X.509 et des numéros d'entreprise privés IANA (PEN) dans Certificate EKU & OID Viewer, et standards utilisés.
+---
+
+# Correspondance des OID & Sources de référence
+
+**Certificate EKU & OID Viewer** résout les identifiants d'objet ASN.1 (OID) de manière strictement **hors ligne**, à l'aide d'un registre Kotlin compilé directement dans l'application (`app/src/main/java/io/github/mobilutils/cert_eku_oid_viewer/parser/OidRegistry.kt`). Aucune requête réseau n'est effectuée lors de l'inspection d'un certificat.
+
+## Fonctionnement de la correspondance
+
+Lorsqu'un OID apparaît dans les champs Sujet, Émetteur, Extensions, Extended Key Usage (EKU), Politiques de certificat, AIA/SIA ou SAN `otherName`, `OidRegistry.resolve(oid)` applique l'ordre de priorité suivant :
+
+```mermaid
+flowchart TD
+    A["OID en entrée"] --> B{"Présent dans KNOWN_OIDS ?"}
+    B -- Oui --> C["Libellé connu<br/>(+ nom court RDN si applicable)"]
+    B -- Non --> D{"Sous 1.3.6.1.4.1.&lt;PEN&gt;.* ?"}
+    D -- Oui --> E{"PEN dans KNOWN_ENTERPRISE_PENS ?"}
+    E -- Oui --> F["&lt;Vendor&gt; Enterprise OID (PEN #&lt;PEN&gt;)"]
+    E -- Non --> G["Private Enterprise OID (PEN #&lt;PEN&gt;)"]
+    D -- Non --> H["Afficher l'OID brut"]
+```
+
+En parallèle, deux tables complémentaires enrichissent l'affichage :
+
+- **`RDN_SHORT_NAMES`** — Associe les OID X.500 du Sujet et de l'Émetteur à leurs noms courts (`CN`, `O`, `OU`, `DC`, `UID`, `E`, etc.).
+- **`KEY_AND_CURVE_OIDS`** — Associe les OID d'algorithmes de clé publique (`RSA`, `EC`, `DSA`, `X25519`, `X448`, `Ed25519`, `Ed448`) et de courbes elliptiques nommées (NIST, SECG, Brainpool) avec leur taille nominale en bits pour le décodage de secours sous Android 9+.
+
+## Sources de référence
+
+Chaque entrée de `OidRegistry.kt` est vérifiée par rapport aux standards publics et aux registres officiels :
+
+| Périmètre | Source / Standard |
+| --- | --- |
+| Numéros d'entreprise privés (`1.3.6.1.4.1.<PEN>`) | [Registre IANA Private Enterprise Numbers](https://www.iana.org/assignments/enterprise-numbers/) |
+| Extensions PKIX, EKU, méthodes d'accès & SAN `otherName` | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280), [IANA SMI Numbers](https://www.iana.org/assignments/smi-numbers/) |
+| Attributs Sujet & Émetteur X.500 / LDAP (`2.5.4.*`, `UID`, `DC`) | [RFC 4519](https://www.rfc-editor.org/rfc/rfc4519), [RFC 4520](https://www.rfc-editor.org/rfc/rfc4520) |
+| Kerberos PKINIT (`1.3.6.1.5.2.*`) | [RFC 4556](https://www.rfc-editor.org/rfc/rfc4556) |
+| NAI Realm (`1.3.6.1.5.5.7.8.8`) | [RFC 7585](https://www.rfc-editor.org/rfc/rfc7585) |
+| Certificate Transparency (`1.3.6.1.4.1.11129.2.4.*`) | [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962) / [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162) |
+| PEN de documentation / exemple (`32473`) | [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612) |
+| Microsoft ADCS / Intune / NTDS (`1.3.6.1.4.1.311.*`) | Spécifications ouvertes Microsoft (`[MS-WCCE]`, `[MS-CRTD]`, `[MS-ADTS]`) |
+| Politiques CA/Browser Forum (`2.23.140.1.*`) | [CA/Browser Forum TLS Baseline & EV Guidelines](https://cabforum.org/) |
+| Android Hardware Key Attestation (`1.3.6.1.4.1.11129.2.1.17`) | [Documentation Android Key Attestation](https://developer.android.com/privacy-and-security/security-key-attestation) |
+| Algorithmes de clé publique & courbes EC nommées | [RFC 5480](https://www.rfc-editor.org/rfc/rfc5480), [RFC 5639](https://www.rfc-editor.org/rfc/rfc5639), [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410), SEC 2 |
+| SCEP (`2.16.840.1.113733.1.9.*`) | [RFC 8894](https://www.rfc-editor.org/rfc/rfc8894) |
+| Apple MDM, Netscape, Entrust | Documentation éditeur (`1.2.840.113635.*`, `2.16.840.1.113730.1.*`, `1.2.840.113533.7.65.0`) |
+
+## Numéros d'entreprise privés IANA (PEN) reconnus
+
+Les PEN suivants sous `1.3.6.1.4.1.<PEN>.*` sont reconnus dans `KNOWN_ENTERPRISE_PENS` :
+
+| PEN | Organisation attribuée |
+| --- | --- |
+| `9` | Cisco |
+| `63` | Apple |
+| `311` | Microsoft |
+| `318` | APC |
+| `1466` | Mark Wahl (LDAPv3) |
+| `2620` | Check Point |
+| `2636` | Juniper Networks |
+| `4203` | OpenLDAP |
+| `6876` | VMware / Workspace ONE |
+| `8072` | Net-SNMP |
+| `11129` | Google |
+| `12356` | Fortinet |
+| `14823` | Aruba / HPE |
+| `18016` | JBoss Group, LLC |
+| `25461` | Palo Alto Networks |
+| `32473` | Documentation / Example (RFC 5612) |
+| `44947` | Let's Encrypt / ISRG |
+
+> **Remarque :** Même lorsqu'un sous-OID précis d'un PEN connu n'est pas listé dans `KNOWN_OIDS`, l'application l'attribue tout de même à l'organisation correspondante (ex. : `Microsoft Enterprise OID (PEN #311)`). Les PEN inconnus sont affichés sous la forme `Private Enterprise OID (PEN #<PEN>)`.
+
+## Catégories d'OID connus
+
+`KNOWN_OIDS` couvre les libellés exacts des catégories suivantes :
+
+| Catégorie | Exemples |
+| --- | --- |
+| Attributs Sujet / Émetteur X.500 | `CN`, `O`, `OU`, `SERIALNUMBER`, `ORGID`, `UID`, `DC`, `Email Address` |
+| Extensions de certificat & CRL RFC 5280 | `Key Usage`, `Basic Constraints`, `SAN`, `SKI`, `AKI`, `CRL Distribution Points`, `EKU` |
+| Extensions PKIX & méthodes d'accès | `AIA`, `SIA`, `OCSP`, `OCSP No Check`, `CA Issuers`, `TLS Feature (OCSP Must-Staple)` |
+| Extended Key Usages (EKU) | TLS Server/Client, Code Signing, S/MIME, IPsec, `802.1X` (`EAP over LAN`), SSH, Kerberos PKINIT |
+| SAN `otherName` | Hardware Module Name, XMPP, DNS SRV, NAI Realm, MS UPN, AD Object GUID |
+| Microsoft ADCS / Intune / PKI d'entreprise | Certificate Template v1/v2, Smartcard Logon, Application Policies, NTDS ObjectSID |
+| Google / Android / Certificate Transparency | Android Hardware Key Attestation, CT Precertificate SCT List & Poison |
+| Politiques CA/Browser Forum | DV, OV, IV, EV |
+| Entrust / Netscape / SCEP / Apple MDM | SCEP Message Type / PKI Status, Netscape Cert Type, Apple MDM Push Notification |
+
+## Signaler une erreur ou proposer un ajout
+
+Si vous constatez un OID/PEN mal attribué ou souhaitez ajouter un OID d'entreprise courant :
+
+1. Vérifiez l'OID dans le standard officiel ou dans le [registre PEN de l'IANA](https://www.iana.org/assignments/enterprise-numbers/).
+2. Ouvrez une issue sur [GitHub](https://github.com/mobilutils/cert-eku-oid-viewer/issues) avec l'OID, le lien vers la source officielle et le libellé attendu.
+3. Les mises à jour sont effectuées dans `OidRegistry.kt` avec des tests unitaires associés dans `OidRegistryTest.kt`.

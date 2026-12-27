@@ -1,0 +1,98 @@
+---
+title: OID Matching & Sources
+description: How Certificate EKU & OID Viewer resolves X.509 OIDs and IANA Private Enterprise Numbers (PENs) offline, and the authoritative standards used.
+---
+
+# OID Matching & Authoritative Sources
+
+**Certificate EKU & OID Viewer** resolves ASN.1 Object Identifiers (OIDs) strictly **offline** using a curated, pure-Kotlin registry compiled into the app (`app/src/main/java/io/github/mobilutils/cert_eku_oid_viewer/parser/OidRegistry.kt`). No network requests are ever made when inspecting a certificate.
+
+## How Matching Works
+
+When an OID is encountered in a certificate's Subject, Issuer, Extensions, Extended Key Usage (EKU), Certificate Policies, AIA/SIA, or SAN `otherName` fields, `OidRegistry.resolve(oid)` applies the following precedence order:
+
+```mermaid
+flowchart TD
+    A["Input OID"] --> B{"In KNOWN_OIDS?"}
+    B -- Yes --> C["Return curated label<br/>(+ RDN shortName if any)"]
+    B -- No --> D{"Matches 1.3.6.1.4.1.&lt;PEN&gt;.*?"}
+    D -- Yes --> E{"PEN in KNOWN_ENTERPRISE_PENS?"}
+    E -- Yes --> F["&lt;Vendor&gt; Enterprise OID (PEN #&lt;PEN&gt;)"]
+    E -- No --> G["Private Enterprise OID (PEN #&lt;PEN&gt;)"]
+    D -- No --> H["Return raw OID string"]
+```
+
+In parallel, two helper maps enrich certificate fields:
+
+- **`RDN_SHORT_NAMES`** — Maps X.500 Subject and Issuer OIDs to short attribute names (e.g., `CN`, `O`, `OU`, `DC`, `UID`, `E`).
+- **`KEY_AND_CURVE_OIDS`** — Maps public key algorithm OIDs (`RSA`, `EC`, `DSA`, `X25519`, `X448`, `Ed25519`, `Ed448`) and named EC curves (NIST, SECG, Brainpool) with nominal bit sizes for Android 9+ fallback decoding.
+
+## Authoritative Sources
+
+Every mapping in `OidRegistry.kt` is cross-referenced against public standards and official registries:
+
+| Scope | Source / Standard |
+| --- | --- |
+| Private Enterprise Numbers (`1.3.6.1.4.1.<PEN>`) | [IANA Private Enterprise Numbers Registry](https://www.iana.org/assignments/enterprise-numbers/) |
+| PKIX Extensions, EKUs, Access Methods & SAN `otherName` | [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280), [IANA SMI Numbers](https://www.iana.org/assignments/smi-numbers/) |
+| X.500 / LDAP Subject & Issuer Attributes (`2.5.4.*`, `UID`, `DC`) | [RFC 4519](https://www.rfc-editor.org/rfc/rfc4519), [RFC 4520](https://www.rfc-editor.org/rfc/rfc4520) |
+| Kerberos PKINIT (`1.3.6.1.5.2.*`) | [RFC 4556](https://www.rfc-editor.org/rfc/rfc4556) |
+| NAI Realm (`1.3.6.1.5.5.7.8.8`) | [RFC 7585](https://www.rfc-editor.org/rfc/rfc7585) |
+| Certificate Transparency (`1.3.6.1.4.1.11129.2.4.*`) | [RFC 6962](https://www.rfc-editor.org/rfc/rfc6962) / [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162) |
+| Documentation / Example PEN (`32473`) | [RFC 5612](https://www.rfc-editor.org/rfc/rfc5612) |
+| Microsoft ADCS / Intune / NTDS (`1.3.6.1.4.1.311.*`) | Microsoft Open Specifications (`[MS-WCCE]`, `[MS-CRTD]`, `[MS-ADTS]`) |
+| CA/Browser Forum Policies (`2.23.140.1.*`) | [CA/Browser Forum TLS Baseline & EV Guidelines](https://cabforum.org/) |
+| Android Hardware Key Attestation (`1.3.6.1.4.1.11129.2.1.17`) | [Android Key Attestation Documentation](https://developer.android.com/privacy-and-security/security-key-attestation) |
+| Public Key Algorithms & Named EC Curves | [RFC 5480](https://www.rfc-editor.org/rfc/rfc5480), [RFC 5639](https://www.rfc-editor.org/rfc/rfc5639), [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410), SEC 2 |
+| SCEP (`2.16.840.1.113733.1.9.*`) | [RFC 8894](https://www.rfc-editor.org/rfc/rfc8894) |
+| Apple MDM, Netscape, Entrust | Vendor documentation (`1.2.840.113635.*`, `2.16.840.1.113730.1.*`, `1.2.840.113533.7.65.0`) |
+
+## Known IANA Private Enterprise Numbers (PENs)
+
+The following PENs under `1.3.6.1.4.1.<PEN>.*` are recognized in `KNOWN_ENTERPRISE_PENS`:
+
+| PEN | Vendor Attribution |
+| --- | --- |
+| `9` | Cisco |
+| `63` | Apple |
+| `311` | Microsoft |
+| `318` | APC |
+| `1466` | Mark Wahl (LDAPv3) |
+| `2620` | Check Point |
+| `2636` | Juniper Networks |
+| `4203` | OpenLDAP |
+| `6876` | VMware / Workspace ONE |
+| `8072` | Net-SNMP |
+| `11129` | Google |
+| `12356` | Fortinet |
+| `14823` | Aruba / HPE |
+| `18016` | JBoss Group, LLC |
+| `25461` | Palo Alto Networks |
+| `32473` | Documentation / Example (RFC 5612) |
+| `44947` | Let's Encrypt / ISRG |
+
+> **Note:** Even when a specific sub-OID under a known PEN is not listed in `KNOWN_OIDS`, the app still attributes it to the organization (e.g., `Microsoft Enterprise OID (PEN #311)`). Unknown PENs are displayed as `Private Enterprise OID (PEN #<PEN>)`.
+
+## Known OID Categories
+
+`KNOWN_OIDS` covers exact labels across the following categories:
+
+| Category | Examples |
+| --- | --- |
+| X.500 Subject / Issuer Attributes | `CN`, `O`, `OU`, `SERIALNUMBER`, `ORGID`, `UID`, `DC`, `Email Address` |
+| RFC 5280 Certificate & CRL Extensions | `Key Usage`, `Basic Constraints`, `SAN`, `SKI`, `AKI`, `CRL Distribution Points`, `EKU` |
+| PKIX Extensions & Access Methods | `AIA`, `SIA`, `OCSP`, `OCSP No Check`, `CA Issuers`, `TLS Feature (OCSP Must-Staple)` |
+| Extended Key Usages (EKU) | TLS Server/Client, Code Signing, S/MIME, IPsec, `802.1X` (`EAP over LAN`), SSH, Kerberos PKINIT |
+| SAN `otherName` | Hardware Module Name, XMPP, DNS SRV, NAI Realm, MS UPN, AD Object GUID |
+| Microsoft ADCS / Intune / Enterprise PKI | Certificate Template v1/v2, Smartcard Logon, Application Policies, NTDS ObjectSID |
+| Google / Android / Certificate Transparency | Android Hardware Key Attestation, CT Precertificate SCT List & Poison |
+| CA/Browser Forum Policies | DV, OV, IV, EV |
+| Entrust / Netscape / SCEP / Apple MDM | SCEP Message Type / PKI Status, Netscape Cert Type, Apple MDM Push Notification |
+
+## Reporting Corrections or Additions
+
+If you spot a misattributed OID/PEN or want a commonly used enterprise OID added:
+
+1. Cross-check the OID against the official standard or the [IANA PEN registry](https://www.iana.org/assignments/enterprise-numbers/).
+2. Open an issue on [GitHub](https://github.com/mobilutils/cert-eku-oid-viewer/issues) with the OID, authoritative source link, and expected label.
+3. Updates are made in `OidRegistry.kt` with corresponding unit tests in `OidRegistryTest.kt`.

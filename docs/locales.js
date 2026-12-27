@@ -11,6 +11,7 @@ export const routes = {
         '/android-playstore/release-implementation-guide',
         '/android-playstore/signing-and-publishing-overview',
         '/local-p12-cert-creation-verification',
+        '/oid-matching-reference',
         '/privacy-policy',
     ],
     fr: [
@@ -19,6 +20,7 @@ export const routes = {
         '/android-playstore/release-implementation-guide',
         '/android-playstore/signing-and-publishing-overview',
         '/local-p12-cert-creation-verification',
+        '/oid-matching-reference',
         '/privacy-policy',
     ],
 }
