@@ -20,5 +20,6 @@ No Ads, No Internet needed, No BS (as usual)
 
 ```bash
 ./gradlew assembleDebug
-./gradlew test
+./gradlew testDebugUnitTest
+./gradlew connectedDebugAndroidTest
 ```

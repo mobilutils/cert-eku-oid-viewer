@@ -302,6 +302,209 @@ class CertViewModelTest {
         assertEquals(initialSuccess, viewModel.state.value)
     }
 
+    @Test
+    fun selectChainIndexValidatesBoundsAndUpdatesState() = runTest {
+        val cert0 = fakeCert(alias = "leaf")
+        val cert1 = fakeCert(alias = "intermediate")
+        val cert2 = fakeCert(alias = "root")
+
+        val viewModel = createViewModel(
+            keyChainLoader = { listOf(stubX509(), stubX509(), stubX509()) },
+            parseChain = { _, _ -> listOf(cert0, cert1, cert2) },
+        )
+
+        // No-op when Idle.
+        viewModel.selectChainIndex(1)
+        assertEquals(CertViewState.Idle, viewModel.state.value)
+
+        viewModel.loadCertificateByAlias("chain")
+        advanceUntilIdle()
+        assertEquals(0, (viewModel.state.value as CertViewState.Success).selectedIndex)
+
+        viewModel.selectChainIndex(2)
+        assertEquals(2, (viewModel.state.value as CertViewState.Success).selectedIndex)
+        assertEquals("root", (viewModel.state.value as CertViewState.Success).selectedCert.alias)
+
+        // Out-of-bounds indices are ignored.
+        viewModel.selectChainIndex(-1)
+        viewModel.selectChainIndex(3)
+        assertEquals(2, (viewModel.state.value as CertViewState.Success).selectedIndex)
+    }
+
+    @Test
+    fun onKeyChainAliasResultBlankPreservesSuccessRestoresLoadingAndReportsDisallow() = runTest {
+        var disallowCredentials = false
+        val slowGate = CompletableDeferred<List<X509Certificate>?>()
+        var slowCancelled = false
+
+        val viewModel = createViewModel(
+            keyChainLoader = { alias ->
+                when (alias) {
+                    "good" -> listOf(stubX509())
+                    "slow" -> try {
+                        slowGate.await()
+                    } finally {
+                        slowCancelled = true
+                    }
+                    "fail" -> emptyList()
+                    else -> null
+                }
+            },
+            parseChain = { _, alias -> listOf(fakeCert(alias = alias)) },
+            profileStateProvider = { EnterpriseProfileState(disallowConfigCredentials = disallowCredentials) },
+        )
+
+        // Blank alias on Idle stays Idle and sets info message when MDM restricts credentials.
+        disallowCredentials = true
+        viewModel.refreshProfileState()
+        viewModel.onKeyChainAliasResult(null)
+        advanceUntilIdle()
+        assertEquals(CertViewState.Idle, viewModel.state.value)
+        assertEquals("disallow", viewModel.infoMessage.value)
+        viewModel.dismissInfoMessage()
+        assertNull(viewModel.infoMessage.value)
+
+        // Blank alias while viewing Success preserves Success.
+        disallowCredentials = false
+        viewModel.refreshProfileState()
+        viewModel.onKeyChainAliasResult("good")
+        advanceUntilIdle()
+        val success = viewModel.state.value as CertViewState.Success
+        viewModel.onKeyChainAliasResult("   ")
+        advanceUntilIdle()
+        assertEquals(success, viewModel.state.value)
+        assertNull(viewModel.infoMessage.value)
+
+        // Blank alias while Loading cancels in-flight load and restores lastKnownSuccess.
+        viewModel.loadCertificateByAlias("slow")
+        advanceUntilIdle()
+        assertEquals(CertViewState.Loading, viewModel.state.value)
+        viewModel.onKeyChainAliasResult(null)
+        advanceUntilIdle()
+        assertTrue("Expected in-flight load to be cancelled on blank alias", slowCancelled)
+        assertEquals(success, viewModel.state.value)
+
+        // Blank alias while Error returns to Idle and clears previousSuccess.
+        viewModel.loadCertificateByAlias("fail")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value is CertViewState.Error)
+        viewModel.onKeyChainAliasResult("")
+        advanceUntilIdle()
+        assertEquals(CertViewState.Idle, viewModel.state.value)
+    }
+
+    @Test
+    fun blankLoadCertificateByAliasDoesNotCancelActiveLoad() = runTest {
+        val gate = CompletableDeferred<List<X509Certificate>?>()
+        val viewModel = createViewModel(
+            keyChainLoader = { gate.await() },
+            parseChain = { _, alias -> listOf(fakeCert(alias = alias)) },
+        )
+
+        viewModel.loadCertificateByAlias("active")
+        advanceUntilIdle()
+        assertEquals(CertViewState.Loading, viewModel.state.value)
+
+        viewModel.loadCertificateByAlias("   ")
+        advanceUntilIdle()
+        assertEquals(CertViewState.Loading, viewModel.state.value)
+
+        gate.complete(listOf(stubX509()))
+        advanceUntilIdle()
+        assertEquals("active", (viewModel.state.value as CertViewState.Success).selectedCert.alias)
+    }
+
+    @Test
+    fun openCaSheetLoadsOnIdleOrErrorAndReusesLoadedCatalog() = runTest {
+        var calls = 0
+        val fakeRepo = object : TrustedCaRepository {
+            override suspend fun loadCatalog(): InstalledCaCatalog {
+                calls++
+                if (calls == 1) throw IllegalStateException("store unavailable")
+                return InstalledCaCatalog(
+                    userAndMdmCas = listOf(fakeCaSummary("user:1")),
+                    systemCas = emptyList(),
+                )
+            }
+
+            override suspend fun loadFullCertificate(alias: String): ParsedCertificate? = null
+        }
+
+        val viewModel = createViewModel(caRepository = fakeRepo)
+
+        // Idle -> Error
+        viewModel.openCaSheet()
+        advanceUntilIdle()
+        assertEquals(1, calls)
+        assertTrue(viewModel.caSheetState.value is CaSheetState.Error)
+
+        // Error -> Loaded on reopen
+        viewModel.closeCaSheet()
+        viewModel.openCaSheet()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+        assertTrue(viewModel.caSheetState.value is CaSheetState.Loaded)
+
+        // Already Loaded -> does not re-fetch on reopen
+        viewModel.closeCaSheet()
+        viewModel.openCaSheet()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun refreshProfileStateUpdatesFlow() = runTest {
+        var restricted = false
+        val viewModel = createViewModel(
+            profileStateProvider = { EnterpriseProfileState(disallowConfigCredentials = restricted) },
+        )
+        assertFalse(viewModel.profileState.value.disallowConfigCredentials)
+
+        restricted = true
+        viewModel.refreshProfileState()
+        assertTrue(viewModel.profileState.value.disallowConfigCredentials)
+    }
+
+    @Test
+    fun loadKeyChainCertificateHandlesInterruptedAndParseErrors() = runTest {
+        val viewModel = createViewModel(
+            keyChainLoader = { alias ->
+                when (alias) {
+                    "good" -> listOf(stubX509())
+                    "interrupt" -> throw InterruptedException("stopped")
+                    else -> listOf(stubX509())
+                }
+            },
+            parseChain = { _, alias ->
+                if (alias == "bad-parse") throw IllegalArgumentException("bad DER")
+                listOf(fakeCert(alias = alias))
+            },
+        )
+
+        // InterruptedException with no previous success -> Error.
+        viewModel.loadCertificateByAlias("interrupt")
+        advanceUntilIdle()
+        assertTrue(Thread.interrupted()) // clear flag left by handler
+        assertEquals("interrupted", (viewModel.state.value as CertViewState.Error).message)
+
+        // Load a valid cert, then interrupt -> restores previous success.
+        viewModel.loadCertificateByAlias("good")
+        advanceUntilIdle()
+        val goodSuccess = viewModel.state.value as CertViewState.Success
+
+        viewModel.loadCertificateByAlias("interrupt")
+        advanceUntilIdle()
+        assertTrue(Thread.interrupted()) // clear flag left by handler
+        assertEquals(goodSuccess, viewModel.state.value)
+
+        // Parse exception -> Error carrying previousSuccess.
+        viewModel.loadCertificateByAlias("bad-parse")
+        advanceUntilIdle()
+        val parseErr = viewModel.state.value as CertViewState.Error
+        assertEquals("parse-cert:bad DER", parseErr.message)
+        assertEquals(goodSuccess, parseErr.previousSuccess)
+    }
+
     private fun createViewModel(
         caRepository: TrustedCaRepository = object : TrustedCaRepository {
             override suspend fun loadCatalog(): InstalledCaCatalog =

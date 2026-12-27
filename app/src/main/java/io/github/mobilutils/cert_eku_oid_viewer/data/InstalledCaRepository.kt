@@ -59,7 +59,11 @@ interface TrustedCaRepository {
  * Works offline on Android 9+ (API 28+) across unenrolled phones, COPE/BYOD Work Profiles, and
  * Fully Managed (COBO) devices.
  */
-class InstalledCaRepository : TrustedCaRepository {
+class InstalledCaRepository(
+    private val keyStoreProvider: () -> KeyStore = {
+        KeyStore.getInstance(ANDROID_CA_STORE).apply { load(null, null) }
+    },
+) : TrustedCaRepository {
 
     companion object {
         private const val ANDROID_CA_STORE = "AndroidCAStore"
@@ -71,7 +75,7 @@ class InstalledCaRepository : TrustedCaRepository {
      * Prioritizes `user:*` entries and isolates per-alias read errors for OEM ROM resilience.
      */
     override suspend fun loadCatalog(): InstalledCaCatalog = withContext(Dispatchers.IO) {
-        val keyStore = KeyStore.getInstance(ANDROID_CA_STORE).apply { load(null, null) }
+        val keyStore = keyStoreProvider()
         val aliases = keyStore.aliases().toList()
         val now = Instant.now()
 
@@ -95,7 +99,7 @@ class InstalledCaRepository : TrustedCaRepository {
      * Load and fully parse a single CA certificate by its `AndroidCAStore` alias.
      */
     override suspend fun loadFullCertificate(alias: String): ParsedCertificate? = withContext(Dispatchers.IO) {
-        val keyStore = KeyStore.getInstance(ANDROID_CA_STORE).apply { load(null, null) }
+        val keyStore = keyStoreProvider()
         val cert = keyStore.getCertificate(alias) as? X509Certificate ?: return@withContext null
         val source = if (alias.startsWith(USER_ALIAS_PREFIX)) {
             CertificateSource.CA_USER_OR_MDM

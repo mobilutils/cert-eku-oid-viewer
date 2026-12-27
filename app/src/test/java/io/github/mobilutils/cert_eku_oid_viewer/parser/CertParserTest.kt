@@ -42,6 +42,7 @@ import org.bouncycastle.asn1.x509.V3TBSCertificateGenerator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -620,6 +621,258 @@ class CertParserTest {
         )
     }
 
+    @Test
+    fun decodesMsNtdsSecurityExtensionBinaryAsciiAndMalformedSid() {
+        val kp = generateEcKeyPair()
+        val dn = X500Name("CN=sid.corp.example")
+
+        // Binary SID: S-1-5-21-1000-2000-3000-4000 (little-endian sub-authorities)
+        val binarySidBytes = java.nio.ByteBuffer.allocate(8 + 5 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put(1)
+            put(5)
+            put(byteArrayOf(0, 0, 0, 0, 0, 5))
+            putInt(21)
+            putInt(1000)
+            putInt(2000)
+            putInt(3000)
+            putInt(4000)
+        }.array()
+        val asciiSidBytes = "S-1-5-21-111-222-333-444".toByteArray(Charsets.US_ASCII)
+        val shortSidBytes = byteArrayOf(0x01, 0x02, 0x03)
+
+        fun buildNtdsExt(sidBytes: ByteArray): DERSequence {
+            val inner = DERSequence(
+                arrayOf(
+                    ASN1ObjectIdentifier("1.3.6.1.4.1.311.25.2.1"),
+                    DERTaggedObject(true, 0, DEROctetString(sidBytes)),
+                ),
+            )
+            return DERSequence(DERTaggedObject(true, 0, inner))
+        }
+
+        fun parseWithSid(bytes: ByteArray): String {
+            val cert = buildSignedCert(
+                subject = dn,
+                issuer = dn,
+                subjectKey = kp,
+                issuerKey = kp,
+                serial = BigInteger.ONE,
+                notBefore = now.minus(1, ChronoUnit.DAYS),
+                notAfter = now.plus(30, ChronoUnit.DAYS),
+                extensions = ExtensionsGenerator().apply {
+                    addExtension(ASN1ObjectIdentifier("1.3.6.1.4.1.311.25.2"), false, buildNtdsExt(bytes))
+                }.generate(),
+            )
+            return CertParser.parseCertificate(cert, now = now)
+                .standardExtensions.first { it.oid == "1.3.6.1.4.1.311.25.2" }.value
+        }
+
+        assertTrue(parseWithSid(binarySidBytes).contains("S-1-5-21-1000-2000-3000-4000"))
+        assertTrue(parseWithSid(asciiSidBytes).contains("S-1-5-21-111-222-333-444"))
+        assertTrue(parseWithSid(shortSidBytes).contains("01:02:03"))
+    }
+
+    @Test
+    fun decodesNameConstraintsSubjectInfoAccessIanAndIpVariants() {
+        val kp = generateEcKeyPair()
+        val subjectDn = X500Name("CN=ext.corp.example")
+        val issuerDn = X500Name("CN=Issuer CA,O=Acme")
+
+        val ipv4Mask = byteArrayOf(10, 0, 0, 0, 255.toByte(), 255.toByte(), 255.toByte(), 0)
+        val ipv6Addr = java.net.InetAddress.getByName("2001:db8::1").address
+        val ipv6Mask = java.net.InetAddress.getByName("2001:db8::").address +
+            byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte()) +
+            ByteArray(12)
+        val oddIpBytes = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05)
+
+        val nc = org.bouncycastle.asn1.x509.NameConstraints(
+            arrayOf(
+                org.bouncycastle.asn1.x509.GeneralSubtree(GeneralName(GeneralName.dNSName, ".corp.example")),
+                org.bouncycastle.asn1.x509.GeneralSubtree(GeneralName(GeneralName.iPAddress, DEROctetString(ipv4Mask))),
+            ),
+            arrayOf(
+                org.bouncycastle.asn1.x509.GeneralSubtree(GeneralName(GeneralName.uniformResourceIdentifier, ".blocked.example")),
+                org.bouncycastle.asn1.x509.GeneralSubtree(GeneralName(GeneralName.iPAddress, DEROctetString(ipv6Mask))),
+            ),
+        )
+
+        val sia = AuthorityInformationAccess(
+            arrayOf(
+                AccessDescription(
+                    ASN1ObjectIdentifier("1.3.6.1.5.5.7.48.5"),
+                    GeneralName(GeneralName.uniformResourceIdentifier, "https://repo.corp.example/certs"),
+                ),
+                AccessDescription(
+                    ASN1ObjectIdentifier("1.3.6.1.5.5.7.48.3"),
+                    GeneralName(GeneralName.uniformResourceIdentifier, "https://tsa.corp.example"),
+                ),
+            ),
+        )
+
+        val ian = GeneralNames(
+            arrayOf(
+                GeneralName(GeneralName.rfc822Name, "pki@corp.example"),
+                GeneralName(GeneralName.dNSName, "issuer.corp.example"),
+                GeneralName(GeneralName.directoryName, issuerDn),
+                GeneralName(GeneralName.registeredID, "1.3.6.1.4.1.99999.7.1"),
+            ),
+        )
+
+        val san = GeneralNames(
+            arrayOf(
+                GeneralName(GeneralName.iPAddress, "192.168.1.10"),
+                GeneralName(GeneralName.iPAddress, DEROctetString(ipv6Addr)),
+                GeneralName(GeneralName.iPAddress, DEROctetString(ipv4Mask)),
+                GeneralName(GeneralName.iPAddress, DEROctetString(ipv6Mask)),
+                GeneralName(GeneralName.iPAddress, DEROctetString(oddIpBytes)),
+            ),
+        )
+
+        val orgOnlyNotice = org.bouncycastle.asn1.x509.UserNotice(
+            org.bouncycastle.asn1.x509.NoticeReference("OrgOnly", ASN1EncodableVector()),
+            null as org.bouncycastle.asn1.x509.DisplayText?,
+        )
+        val numsOnlyNotice = org.bouncycastle.asn1.x509.UserNotice(
+            org.bouncycastle.asn1.x509.NoticeReference(
+                "",
+                ASN1EncodableVector().apply { add(ASN1Integer(BigInteger.valueOf(42))) },
+            ),
+            null as org.bouncycastle.asn1.x509.DisplayText?,
+        )
+        val policies = CertificatePolicies(
+            arrayOf(
+                PolicyInformation(
+                    ASN1ObjectIdentifier("1.3.6.1.4.1.99999.10.1"),
+                    DERSequence(PolicyQualifierInfo(PolicyQualifierId.id_qt_unotice, orgOnlyNotice)),
+                ),
+                PolicyInformation(
+                    ASN1ObjectIdentifier("1.3.6.1.4.1.99999.10.2"),
+                    DERSequence(PolicyQualifierInfo(PolicyQualifierId.id_qt_unotice, numsOnlyNotice)),
+                ),
+            ),
+        )
+
+        val cert = buildSignedCert(
+            subject = subjectDn,
+            issuer = issuerDn,
+            subjectKey = kp,
+            issuerKey = kp,
+            serial = BigInteger.valueOf(42),
+            notBefore = now.minus(1, ChronoUnit.DAYS),
+            notAfter = now.plus(30, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.nameConstraints, true, nc)
+                addExtension(Extension.subjectInfoAccess, false, sia)
+                addExtension(Extension.issuerAlternativeName, false, ian)
+                addExtension(Extension.subjectAlternativeName, false, san)
+                addExtension(Extension.certificatePolicies, false, policies)
+            }.generate(),
+        )
+
+        val parsed = CertParser.parseCertificate(cert, now = now)
+
+        val ncValue = parsed.standardExtensions.first { it.oid == Extension.nameConstraints.id }.value
+        assertTrue(ncValue.contains("Permitted:"))
+        assertTrue(ncValue.contains("DNS: .corp.example"))
+        assertTrue(ncValue.contains("10.0.0.0 / 255.255.255.0"))
+        assertTrue(ncValue.contains("Excluded:"))
+        assertTrue(ncValue.contains("URI: .blocked.example"))
+        assertTrue(ncValue.contains("2001:db8:0:0:0:0:0:0 / ffff:ffff:0:0:0:0:0:0"))
+
+        val siaValue = parsed.standardExtensions.first { it.oid == Extension.subjectInfoAccess.id }.value
+        assertTrue(siaValue.contains("CA Repository: https://repo.corp.example/certs"))
+        assertTrue(siaValue.contains("Time Stamping: https://tsa.corp.example"))
+
+        assertEquals(4, parsed.issuerAlternativeNames.size)
+        assertTrue(parsed.issuerAlternativeNames.any { it.typeLabel == "Email" && it.value == "pki@corp.example" })
+        assertTrue(parsed.issuerAlternativeNames.any { it.typeLabel == "DNS" && it.value == "issuer.corp.example" })
+        assertTrue(parsed.issuerAlternativeNames.any { it.typeLabel == "DirName" })
+        assertTrue(parsed.issuerAlternativeNames.any { it.typeLabel == "RID" && it.isPrivateEnterprise })
+
+        val ips = parsed.subjectAlternativeNames.map { it.value }
+        assertTrue(ips.contains("192.168.1.10"))
+        assertTrue(ips.contains("2001:db8:0:0:0:0:0:1"))
+        assertTrue(ips.contains("10.0.0.0 / 255.255.255.0"))
+        assertTrue(ips.contains("2001:db8:0:0:0:0:0:0 / ffff:ffff:0:0:0:0:0:0"))
+        assertTrue(ips.contains("01:02:03:04:05"))
+
+        val polValue = parsed.standardExtensions.first { it.oid == Extension.certificatePolicies.id }.value
+        assertTrue("Expected OrgOnly in: $polValue", polValue.contains("Ref: OrgOnly"))
+        assertTrue("Expected #42 in: $polValue", polValue.contains("Ref: #42"))
+    }
+
+    @Test
+    fun isChainLinkMatchedCoversMismatchAndMissingIdentifiers() {
+        val kp = generateEcKeyPair()
+        val dn = X500Name("CN=link.corp.example")
+
+        fun parseWithIds(ski: ByteArray?, aki: ByteArray?) = CertParser.parseCertificate(
+            cert = buildSignedCert(
+                subject = dn,
+                issuer = dn,
+                subjectKey = kp,
+                issuerKey = kp,
+                serial = BigInteger.ONE,
+                notBefore = now.minus(1, ChronoUnit.DAYS),
+                notAfter = now.plus(30, ChronoUnit.DAYS),
+                extensions = ExtensionsGenerator().apply {
+                    ski?.let { addExtension(Extension.subjectKeyIdentifier, false, SubjectKeyIdentifier(it)) }
+                    aki?.let { addExtension(Extension.authorityKeyIdentifier, false, AuthorityKeyIdentifier(it)) }
+                }.let { if (it.isEmpty) null else it.generate() },
+            ),
+            now = now,
+        )
+
+        val childA = parseWithIds(ski = byteArrayOf(1), aki = byteArrayOf(0xAA.toByte(), 0xBB.toByte()))
+        val parentMatch = parseWithIds(ski = byteArrayOf(0xAA.toByte(), 0xBB.toByte()), aki = null)
+        val parentMismatch = parseWithIds(ski = byteArrayOf(0xCC.toByte(), 0xDD.toByte()), aki = null)
+        val noAkiChild = parseWithIds(ski = byteArrayOf(1), aki = null)
+        val noSkiParent = parseWithIds(ski = null, aki = null)
+
+        assertEquals(true, CertParser.isChainLinkMatched(childA, parentMatch))
+        assertEquals(false, CertParser.isChainLinkMatched(childA, parentMismatch))
+        assertNull(CertParser.isChainLinkMatched(noAkiChild, parentMatch))
+        assertNull(CertParser.isChainLinkMatched(childA, noSkiParent))
+    }
+
+    @Test
+    fun malformedAndLargeExtensionsAreIsolatedGracefully() {
+        val kp = generateEcKeyPair()
+        val dn = X500Name("CN=malformed.corp.example")
+        val largePayload = ByteArray(4096) { (it % 251).toByte() }
+        val nonDerUtf8 = "plain-text-not-der".toByteArray(Charsets.UTF_8)
+        val nonDerBinary = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0xFD.toByte())
+
+        val cert = buildSignedCert(
+            subject = dn,
+            issuer = dn,
+            subjectKey = kp,
+            issuerKey = kp,
+            serial = BigInteger.valueOf(77),
+            notBefore = now.minus(1, ChronoUnit.DAYS),
+            notAfter = now.plus(30, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.extendedKeyUsage, false, byteArrayOf(0x30, 0x05, 0x01))
+                addExtension(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.1"), false, nonDerUtf8)
+                addExtension(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.2"), false, nonDerBinary)
+                addExtension(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.3"), false, DEROctetString(largePayload))
+            }.generate(),
+        )
+
+        val parsed = CertParser.parseCertificate(cert, now = now)
+        val ekuStd = parsed.standardExtensions.first { it.oid == Extension.extendedKeyUsage.id }
+        assertTrue("Expected Parse error, got: ${ekuStd.value}", ekuStd.value.startsWith("Parse error:"))
+
+        val utf8Ext = parsed.allExtensions.first { it.oid == "1.3.6.1.4.1.99999.2.1" }
+        assertTrue(utf8Ext.decodedValue.contains("plain-text-not-der"))
+
+        val binExt = parsed.allExtensions.first { it.oid == "1.3.6.1.4.1.99999.2.2" }
+        assertTrue(binExt.decodedValue.contains("not valid DER ASN.1"))
+
+        val bigExt = parsed.allExtensions.first { it.oid == "1.3.6.1.4.1.99999.2.3" }
+        assertTrue(bigExt.decodedValue.contains("4096B"))
+    }
+
     // ── Pure bcprov + JDK X.509 v3 Test Certificate Builder ───────────
 
     private fun generateEcKeyPair(): KeyPair {
@@ -636,7 +889,7 @@ class CertParserTest {
         serial: BigInteger,
         notBefore: Instant,
         notAfter: Instant,
-        extensions: org.bouncycastle.asn1.x509.Extensions,
+        extensions: org.bouncycastle.asn1.x509.Extensions?,
     ): X509Certificate {
         val sigAlgId = AlgorithmIdentifier(ASN1ObjectIdentifier("1.2.840.10045.4.3.2")) // ecdsa-with-SHA256
         val tbsGen = V3TBSCertificateGenerator()
@@ -647,7 +900,7 @@ class CertParserTest {
         tbsGen.setEndDate(Time(Date.from(notAfter)))
         tbsGen.setSubject(subject)
         tbsGen.setSubjectPublicKeyInfo(SubjectPublicKeyInfo.getInstance(subjectKey.public.encoded))
-        tbsGen.setExtensions(extensions)
+        extensions?.let { tbsGen.setExtensions(it) }
 
         val tbs = tbsGen.generateTBSCertificate()
         val signer = Signature.getInstance("SHA256withECDSA")

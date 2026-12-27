@@ -102,4 +102,45 @@ class OidRegistryTest {
         assertEquals("secp521r1 (P-521)" to 521, OidRegistry.resolveKeyOrCurve("1.3.132.0.35"))
         assertNull(OidRegistry.resolveKeyOrCurve("1.2.3.4.5"))
     }
+
+    @Test
+    fun allKnownEnterprisePensAndCurvesResolveAccurately() {
+        val expectedPens = mapOf(
+            "9" to "Cisco",
+            "63" to "Apple",
+            "311" to "Microsoft",
+            "318" to "APC",
+            "2636" to "Juniper Networks",
+            "6876" to "VMware / Workspace ONE",
+            "8072" to "Net-SNMP",
+            "11129" to "Google",
+            "12356" to "Fortinet",
+            "14823" to "Aruba / HPE",
+            "25461" to "Palo Alto Networks",
+            "32473" to "Documentation / Example (RFC 5612)",
+            "44947" to "Let's Encrypt / ISRG",
+        )
+        for ((pen, vendor) in expectedPens) {
+            val info = OidRegistry.resolve("1.3.6.1.4.1.$pen.99.1")
+            assertTrue("Expected private enterprise for PEN $pen", info.isPrivateEnterprise)
+            assertEquals(pen, info.enterprisePen)
+            assertEquals(vendor, info.vendorName)
+            assertEquals("$vendor Enterprise OID (PEN #$pen)", info.label)
+        }
+
+        assertEquals("secp256k1" to 256, OidRegistry.resolveKeyOrCurve("1.3.132.0.10"))
+        assertEquals("secp192r1 (P-192)" to 192, OidRegistry.resolveKeyOrCurve("1.2.840.10045.3.1.1"))
+        assertEquals("secp224r1 (P-224)" to 224, OidRegistry.resolveKeyOrCurve("1.3.132.0.33"))
+        assertEquals("brainpoolP256r1" to 256, OidRegistry.resolveKeyOrCurve("1.3.36.3.3.2.8.1.1.7"))
+        assertEquals("brainpoolP384r1" to 384, OidRegistry.resolveKeyOrCurve("1.3.36.3.3.2.8.1.1.11"))
+        assertEquals("brainpoolP512r1" to 512, OidRegistry.resolveKeyOrCurve("1.3.36.3.3.2.8.1.1.13"))
+    }
+
+    @Test
+    fun extractEnterprisePenRejectsInvalidPrefixesAndSegments() {
+        assertNull(OidRegistry.extractEnterprisePen("1.2.840.113549.1.1.1"))
+        assertNull(OidRegistry.extractEnterprisePen("1.3.6.1.4.1."))
+        assertNull(OidRegistry.extractEnterprisePen("1.3.6.1.4.1.abc.1"))
+        assertEquals("32473", OidRegistry.extractEnterprisePen("1.3.6.1.4.1.32473"))
+    }
 }
