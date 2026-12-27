@@ -25,7 +25,7 @@ flowchart TD
 In parallel, two helper maps enrich certificate fields:
 
 - **`RDN_SHORT_NAMES`** — Maps X.500 Subject and Issuer OIDs to short attribute names (e.g., `CN`, `O`, `OU`, `DC`, `UID`, `E`).
-- **`KEY_AND_CURVE_OIDS`** — Maps public key algorithm OIDs (`RSA`, `EC`, `DSA`, `X25519`, `X448`, `Ed25519`, `Ed448`) and named EC curves (NIST, SECG, Brainpool) with nominal bit sizes for Android 9+ fallback decoding.
+- **`KEY_AND_CURVE_OIDS`** — Maps public key algorithm OIDs (`RSA`, `EC`, `DSA`, `X25519`, `X448`, `Ed25519`, `Ed448`) and named EC curves (NIST, SECG, Brainpool) with nominal/encoded bit sizes (e.g., `X448`: 448 bits / 56 bytes, `Ed448`: 456 bits / 57 bytes per RFC 8032 / RFC 8410) for Android 9+ fallback decoding.
 
 ## Authoritative Sources
 
@@ -43,7 +43,7 @@ Every mapping in `OidRegistry.kt` is cross-referenced against public standards a
 | Microsoft ADCS / Intune / NTDS (`1.3.6.1.4.1.311.*`) | Microsoft Open Specifications (`[MS-WCCE]`, `[MS-CRTD]`, `[MS-ADTS]`) |
 | CA/Browser Forum Policies (`2.23.140.1.*`) | [CA/Browser Forum TLS Baseline & EV Guidelines](https://cabforum.org/) |
 | Android Hardware Key Attestation (`1.3.6.1.4.1.11129.2.1.17`) | [Android Key Attestation Documentation](https://developer.android.com/privacy-and-security/security-key-attestation) |
-| Public Key Algorithms & Named EC Curves | [RFC 5480](https://www.rfc-editor.org/rfc/rfc5480), [RFC 5639](https://www.rfc-editor.org/rfc/rfc5639), [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410), SEC 2 |
+| Public Key Algorithms & Named EC Curves | [RFC 5480](https://www.rfc-editor.org/rfc/rfc5480), [RFC 5639](https://www.rfc-editor.org/rfc/rfc5639), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032), [RFC 8410](https://www.rfc-editor.org/rfc/rfc8410), SEC 2 |
 | SCEP (`2.16.840.1.113733.1.9.*`) | [RFC 8894](https://www.rfc-editor.org/rfc/rfc8894) |
 | Apple PKI, Netscape, Entrust | Vendor documentation (`1.2.840.113635.*`, `2.16.840.1.113730.1.*`, `1.2.840.113533.7.65.0`) |
 
