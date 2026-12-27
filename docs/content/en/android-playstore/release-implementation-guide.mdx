@@ -89,9 +89,10 @@ To avoid supply-chain risk from third-party community GitHub Actions, implement 
    - **Forgotten `versionCode` guard:** If `versionCode` already belongs to a *different* release with a different AAB SHA-256, fail loudly instead of publishing a stale APK under a new tag.
 3. **Upload the bundle** (`edits.bundles.upload`, unless already present in Play's bundle library for the same release) and assert the returned `versionCode` matches `--expected-version-code`.
 4. **Upload R8/ProGuard deobfuscation mappings** (`edits.deobfuscationfiles.upload`, type `proguard`) for crash and ANR symbolication.
-5. **Assign the release to the target track** (default `production`, configurable via workflow input):
-   - Try `status: "completed"` first (unless `draft` was explicitly requested) and run `edits.validate` before `edits.commit`.
-   - **Draft-app resilience:** If Google Play rejects `completed` because initial store onboarding is still unpublished (`Only releases with status draft may be created on draft app`), update the active open edit when caught during validation — or discard the failed edit and retry in a fresh edit (reusing any retained bundle via `edits.bundles.list`) if `edits.commit` itself rejected it — with `status: "draft"`, and emit a clear notice to `$GITHUB_STEP_SUMMARY`.
+5. **Assign the release to the target track** (default `production`, configurable via workflow input) after reading existing track state via `edits.tracks.get` (treating HTTP `404` on uninitialized tracks as empty):
+   - **Track preservation for `draft`:** When applying `status: "draft"` (explicit `--release-status draft` or draft-app fallback), preserve all existing non-conflicting releases on the track (`completed`, `inProgress`, `halted`, and other `draft` entries), replacing only an entry matching the same `versionCode` or `draft` `release_name`.
+   - **Track merge & rollout guard for `completed`:** Try `status: "completed"` first (unless `draft` was explicitly requested), dropping superseded lower-`versionCode` `completed`/`draft` entries as required by Google Play's single-completed-release rules while preserving any higher-`versionCode` `draft` entries, and run `edits.validate` before `edits.commit`. If the target track currently has an active `inProgress` (staged rollout) or `halted` release, fail fast before uploading artifacts unless `--allow-replace-staged` is explicitly passed.
+   - **Draft-app resilience:** If Google Play rejects `completed` because initial store onboarding is still unpublished (`Only releases with status draft may be created on draft app`), update the active open edit using the pre-mutation track snapshot when caught during validation — or discard the failed edit and retry in a fresh edit (reusing any retained bundle via `edits.bundles.list`) if `edits.commit` itself rejected it — with `status: "draft"`, and emit a clear notice to `$GITHUB_STEP_SUMMARY`.
 6. **Commit the edit** (`edits.commit`).
 7. **Poll for the Play-signed universal APK (or run `--download-only` / `--skip-upload`):** call `generatedApks.list(packageName, versionCode)` with exponential backoff (up to 5 minutes) until `generatedUniversalApk.downloadId` is available, then download it via `generatedApks.download_media`. If polling times out after a Play commit, print clear recovery commands so maintainers recover without bumping `versionCode`.
 
@@ -108,6 +109,7 @@ Create `.github/workflows/release.yml` using two strictly separated jobs.
     - `track` (defaults to `production`)
     - `release_status` (defaults to `auto`)
     - `download_only` (defaults to `false`; when `true`, skips `build-aab` / Upload Keystore exposure and runs `play_release.py --download-only` in `publish-release` to recover universal APK download and GitHub Release publication for an already-uploaded tag)
+    - `allow_replace_staged` (defaults to `false`; when `true`, passes `--allow-replace-staged` so a `completed` release can intentionally replace an active `inProgress` staged rollout or `halted` release on the target Play track)
 - **Top-level permissions:** `permissions: contents: read` (least privilege).
 
 ### Job: `build-aab`
@@ -189,6 +191,7 @@ Before considering the rollout complete:
 
 ## Maintenance and Emergency Fallback
 
+- **If the target track has an active staged (`inProgress`) or `halted` release:** `play_release.py` refuses by default to overwrite an `inProgress` or `halted` release with a 100% `completed` rollout. Either finish/manage the rollout in Google Play Console, stage the new upload alongside existing track entries with `release_status=draft` (`--release-status draft`), or dispatch `release.yml` with `allow_replace_staged=true` (`--allow-replace-staged`) to intentionally replace it.
 - **If universal APK polling times out after Google Play commit:** Do **not** bump `versionCode` just to publish the GitHub Release. Either click **Re-run failed jobs** on the workflow run (auto-recovery detects the committed `versionCode` for the matching release and skips duplicate upload) or trigger `workflow_dispatch` from the release tag (`--ref v<X.Y>`) with `download_only=true`.
 - **If CI secrets may be compromised:** Revoke and rotate the **Service Account JSON key** immediately, and request an **Upload Key reset** in Google Play Console. Installed users remain unaffected because the App Signing Key never leaves cold storage.
 - **If an urgent GitHub Release is needed while Play API is unavailable:** You can sign a universal `.apk` locally offline with your cold-storage App Signing Key using `apksigner`, verify its SHA-256 certificate digest matches Google Play's App Signing certificate, and publish it manually — keeping `versionCode` monotonic with future Play releases.

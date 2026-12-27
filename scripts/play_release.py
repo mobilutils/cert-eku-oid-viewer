@@ -10,6 +10,12 @@ and universal APK generation/polling times out:
     release name or identical AAB SHA-256, upload is safely skipped; if it
     belongs to a different release with a different AAB SHA-256, execution
     fails loudly to catch forgotten `versionCode` increments.
+  - Track updates fetch existing track state via `edits.tracks().get(...)`:
+    publishing a `draft` preserves existing non-conflicting releases on the
+    track; publishing a `completed` release drops superseded lower-`versionCode`
+    `completed`/`draft` entries, preserves higher-`versionCode` `draft` entries,
+    and refuses to overwrite an active `inProgress` or `halted` release unless
+    `--allow-replace-staged` is explicitly set.
 
 Authentication uses Application Default Credentials / GOOGLE_APPLICATION_CREDENTIALS
 pointing to a temporary service-account JSON file with scope
@@ -19,6 +25,7 @@ https://www.googleapis.com/auth/androidpublisher.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import os
 import sys
@@ -90,6 +97,139 @@ def _build_service() -> Any:
     return build("androidpublisher", "v3", credentials=credentials, cache_discovery=False)
 
 
+def _release_version_codes(release: dict[str, Any]) -> list[int]:
+    codes: list[int] = []
+    for raw_vc in release.get("versionCodes", []) or []:
+        try:
+            codes.append(int(raw_vc))
+        except (TypeError, ValueError):
+            continue
+    return codes
+
+
+def _format_release_summary(release: dict[str, Any]) -> str:
+    name = str(release.get("name") or "<unnamed>")
+    status = str(release.get("status") or "unknown")
+    vcs = [str(vc) for vc in (release.get("versionCodes") or [])]
+    summary = f"name='{name}', status='{status}', versionCodes={vcs}"
+    if "userFraction" in release and release.get("userFraction") is not None:
+        summary += f", userFraction={release['userFraction']}"
+    return summary
+
+
+def _get_track_releases(
+    edits: Any,
+    package_name: str,
+    edit_id: str,
+    track: str,
+) -> list[dict[str, Any]]:
+    try:
+        resp = (
+            edits.tracks()
+            .get(
+                packageName=package_name,
+                editId=edit_id,
+                track=track,
+            )
+            .execute()
+        )
+    except HttpError as err:
+        if getattr(err.resp, "status", None) == 404:
+            return []
+        raise
+    releases = resp.get("releases") or []
+    return [copy.deepcopy(rel) for rel in releases if isinstance(rel, dict)]
+
+
+def _check_staged_or_halted_guard(
+    track: str,
+    existing_releases: list[dict[str, Any]],
+    allow_replace_staged: bool,
+) -> list[dict[str, Any]]:
+    blocking = [
+        rel
+        for rel in existing_releases
+        if str(rel.get("status") or "") in {"inProgress", "halted"}
+    ]
+    if blocking and not allow_replace_staged:
+        details = "; ".join(_format_release_summary(rel) for rel in blocking)
+        raise RuntimeError(
+            f"Target Google Play track '{track}' currently has an active staged or halted "
+            f"release ({details}). Refusing to overwrite it with a 100% 'completed' release. "
+            f"Finish or manage the rollout in Google Play Console, publish with "
+            f"--release-status draft (workflow input release_status=draft), or pass "
+            f"--allow-replace-staged (workflow input allow_replace_staged=true) to replace it."
+        )
+    return blocking
+
+
+def _build_track_releases(
+    track: str,
+    existing_releases: list[dict[str, Any]],
+    version_code: int,
+    release_name: str,
+    status: str,
+    allow_replace_staged: bool = False,
+) -> list[dict[str, Any]]:
+    new_release: dict[str, Any] = {
+        "name": release_name,
+        "versionCodes": [str(version_code)],
+        "status": status,
+    }
+
+    if status == "draft":
+        preserved: list[dict[str, Any]] = []
+        for rel in existing_releases:
+            rel_vcs = _release_version_codes(rel)
+            rel_status = str(rel.get("status") or "")
+            rel_name = str(rel.get("name") or "")
+            if version_code in rel_vcs:
+                continue
+            if rel_status == "draft" and rel_name == release_name:
+                continue
+            preserved.append(copy.deepcopy(rel))
+        if preserved:
+            details = "; ".join(_format_release_summary(rel) for rel in preserved)
+            print(
+                f"Preserving {len(preserved)} existing release(s) on track '{track}' "
+                f"alongside draft '{release_name}': {details}"
+            )
+        return preserved + [new_release]
+
+    replaced_staged = _check_staged_or_halted_guard(
+        track=track,
+        existing_releases=existing_releases,
+        allow_replace_staged=allow_replace_staged,
+    )
+    if replaced_staged:
+        details = "; ".join(_format_release_summary(rel) for rel in replaced_staged)
+        print(
+            f"Replacing {len(replaced_staged)} staged/halted release(s) on track '{track}' "
+            f"(--allow-replace-staged): {details}"
+        )
+
+    preserved_higher_drafts: list[dict[str, Any]] = []
+    for rel in existing_releases:
+        rel_status = str(rel.get("status") or "")
+        rel_vcs = _release_version_codes(rel)
+        if rel_status == "draft" and rel_vcs and all(vc > version_code for vc in rel_vcs):
+            preserved_higher_drafts.append(copy.deepcopy(rel))
+        elif rel_status == "draft":
+            print(
+                f"Dropping superseded draft release on track '{track}': "
+                f"{_format_release_summary(rel)}"
+            )
+
+    if preserved_higher_drafts:
+        details = "; ".join(_format_release_summary(rel) for rel in preserved_higher_drafts)
+        print(
+            f"Preserving {len(preserved_higher_drafts)} higher-versionCode draft release(s) "
+            f"on track '{track}': {details}"
+        )
+
+    return [new_release] + preserved_higher_drafts
+
+
 def _update_track(
     edits: Any,
     package_name: str,
@@ -98,18 +238,29 @@ def _update_track(
     version_code: int,
     release_name: str,
     status: str,
-) -> None:
-    release_body = {
-        "name": release_name,
-        "versionCodes": [str(version_code)],
-        "status": status,
-    }
+    existing_releases: list[dict[str, Any]] | None = None,
+    allow_replace_staged: bool = False,
+) -> list[dict[str, Any]]:
+    prior_releases = (
+        existing_releases
+        if existing_releases is not None
+        else _get_track_releases(edits, package_name, edit_id, track)
+    )
+    merged_releases = _build_track_releases(
+        track=track,
+        existing_releases=prior_releases,
+        version_code=version_code,
+        release_name=release_name,
+        status=status,
+        allow_replace_staged=allow_replace_staged,
+    )
     edits.tracks().update(
         packageName=package_name,
         editId=edit_id,
         track=track,
-        body={"releases": [release_body]},
+        body={"releases": merged_releases},
     ).execute()
+    return merged_releases
 
 
 def _delete_edit_quietly(edits: Any, package_name: str, edit_id: str) -> None:
@@ -221,6 +372,7 @@ def upload_and_commit(
     expected_version_code: int,
     release_name: str,
     requested_status: str,
+    allow_replace_staged: bool = False,
 ) -> str:
     edits = service.edits()
     edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
@@ -301,6 +453,16 @@ def upload_and_commit(
                     f"release, or run with --download-only to download the existing APK."
                 )
 
+        initial_status = "draft" if requested_status == "draft" else "completed"
+        existing_track_releases = _get_track_releases(edits, package_name, edit_id, track)
+        replaced_staged: list[dict[str, Any]] = []
+        if initial_status == "completed":
+            replaced_staged = _check_staged_or_halted_guard(
+                track=track,
+                existing_releases=existing_track_releases,
+                allow_replace_staged=allow_replace_staged,
+            )
+
         _ensure_bundle_and_mapping_in_edit(
             edits=edits,
             package_name=package_name,
@@ -311,13 +473,12 @@ def upload_and_commit(
             skip_bundle_upload=skip_bundle_upload,
         )
 
-        initial_status = "draft" if requested_status == "draft" else "completed"
         applied_status = initial_status
         fell_back_to_draft = False
         commit_attempted = False
 
         try:
-            _update_track(
+            committed_releases = _update_track(
                 edits,
                 package_name,
                 edit_id,
@@ -325,6 +486,8 @@ def upload_and_commit(
                 expected_version_code,
                 release_name,
                 applied_status,
+                existing_releases=existing_track_releases,
+                allow_replace_staged=allow_replace_staged,
             )
             print(
                 f"Assigned release '{release_name}' to track '{track}' "
@@ -341,13 +504,14 @@ def upload_and_commit(
             ):
                 applied_status = "draft"
                 fell_back_to_draft = True
+                replaced_staged = []
                 if not commit_attempted:
                     print(
                         "Google Play reported the app is still in draft state before commit; "
                         "updating active edit to status='draft'.",
                         file=sys.stderr,
                     )
-                    _update_track(
+                    committed_releases = _update_track(
                         edits,
                         package_name,
                         edit_id,
@@ -355,6 +519,8 @@ def upload_and_commit(
                         expected_version_code,
                         release_name,
                         applied_status,
+                        existing_releases=existing_track_releases,
+                        allow_replace_staged=allow_replace_staged,
                     )
                     edits.validate(packageName=package_name, editId=edit_id).execute()
                     edits.commit(packageName=package_name, editId=edit_id).execute()
@@ -367,6 +533,9 @@ def upload_and_commit(
                     _delete_edit_quietly(edits, package_name, edit_id)
                     edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
                     print(f"Created fresh retry Play edit session: {edit_id}")
+                    retry_track_releases = _get_track_releases(
+                        edits, package_name, edit_id, track
+                    )
                     retained_bundle = _find_bundle_in_edit(
                         edits, package_name, edit_id, expected_version_code
                     )
@@ -379,7 +548,7 @@ def upload_and_commit(
                         expected_version_code=expected_version_code,
                         skip_bundle_upload=(retained_bundle is not None),
                     )
-                    _update_track(
+                    committed_releases = _update_track(
                         edits,
                         package_name,
                         edit_id,
@@ -387,6 +556,8 @@ def upload_and_commit(
                         expected_version_code,
                         release_name,
                         applied_status,
+                        existing_releases=retry_track_releases,
+                        allow_replace_staged=allow_replace_staged,
                     )
                     edits.validate(packageName=package_name, editId=edit_id).execute()
                     edits.commit(packageName=package_name, editId=edit_id).execute()
@@ -395,6 +566,16 @@ def upload_and_commit(
 
         print(f"Committed Play edit {edit_id} (track='{track}', status='{applied_status}').")
 
+        extra_notes = ""
+        preserved_count = max(0, len(committed_releases) - 1)
+        if preserved_count:
+            extra_notes += f"\n- **Preserved existing track entries:** `{preserved_count}`"
+        if replaced_staged:
+            extra_notes += (
+                f"\n- **Replaced staged/halted entries (`--allow-replace-staged`):** "
+                f"`{len(replaced_staged)}`"
+            )
+
         if fell_back_to_draft:
             _append_step_summary(
                 f"### Google Play Release Created as Draft\n\n"
@@ -402,7 +583,7 @@ def upload_and_commit(
                 f"is still in draft state (initial store onboarding not yet published).\n\n"
                 f"- **Track:** `{track}`\n"
                 f"- **Release:** `{release_name}` (`versionCode={expected_version_code}`)\n"
-                f"- **Applied status:** `draft`\n\n"
+                f"- **Applied status:** `draft`{extra_notes}\n\n"
                 f"Open Google Play Console to review and roll out this draft release when ready."
             )
         else:
@@ -410,7 +591,7 @@ def upload_and_commit(
                 f"### Google Play Release Committed\n\n"
                 f"- **Track:** `{track}`\n"
                 f"- **Release:** `{release_name}` (`versionCode={expected_version_code}`)\n"
-                f"- **Applied status:** `{applied_status}`"
+                f"- **Applied status:** `{applied_status}`{extra_notes}"
             )
 
         return applied_status
@@ -592,6 +773,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Max seconds to poll for generatedUniversalApk (default: 300)",
     )
     parser.add_argument(
+        "--allow-replace-staged",
+        action="store_true",
+        help=(
+            "Allow a 'completed' release update to replace an existing 'inProgress' "
+            "(staged rollout) or 'halted' release on the target track."
+        ),
+    )
+    parser.add_argument(
         "--download-only",
         "--skip-upload",
         dest="download_only",
@@ -654,6 +843,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_version_code=args.expected_version_code,
                 release_name=args.release_name,
                 requested_status=args.release_status,
+                allow_replace_staged=args.allow_replace_staged,
             )
             play_committed = True
 
