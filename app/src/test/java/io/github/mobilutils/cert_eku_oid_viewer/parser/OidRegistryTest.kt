@@ -52,4 +52,32 @@ class OidRegistryTest {
         assertFalse(standardOid.isPrivateEnterprise)
         assertNull(standardOid.enterprisePen)
     }
+
+    @Test
+    fun correctedIanaEnterprisePensMatchRegistry() {
+        val markWahl = OidRegistry.resolve("1.3.6.1.4.1.1466.115.121.1.15")
+        assertEquals("1466", markWahl.enterprisePen)
+        assertEquals("Mark Wahl (LDAPv3)", markWahl.vendorName)
+        assertEquals("Mark Wahl (LDAPv3) Enterprise OID (PEN #1466)", markWahl.label)
+
+        val checkPoint = OidRegistry.resolve("1.3.6.1.4.1.2620.1.1")
+        assertEquals("2620", checkPoint.enterprisePen)
+        assertEquals("Check Point", checkPoint.vendorName)
+        assertEquals("Check Point Enterprise OID (PEN #2620)", checkPoint.label)
+
+        val openLdap = OidRegistry.resolve("1.3.6.1.4.1.4203.1.1")
+        assertEquals("4203", openLdap.enterprisePen)
+        assertEquals("OpenLDAP", openLdap.vendorName)
+        assertEquals("OpenLDAP Enterprise OID (PEN #4203)", openLdap.label)
+
+        val pen2322 = OidRegistry.resolve("1.3.6.1.4.1.2322.1.1")
+        assertEquals("2322", pen2322.enterprisePen)
+        assertNull(pen2322.vendorName)
+        assertEquals("Private Enterprise OID (PEN #2322)", pen2322.label)
+
+        val jboss = OidRegistry.resolve("1.3.6.1.4.1.18016.1.1")
+        assertEquals("18016", jboss.enterprisePen)
+        assertEquals("JBoss Group, LLC", jboss.vendorName)
+        assertEquals("JBoss Group, LLC Enterprise OID (PEN #18016)", jboss.label)
+    }
 }

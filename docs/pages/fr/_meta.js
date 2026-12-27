@@ -1,5 +1,6 @@
 export default {
     index: 'Introduction',
+    'oid-matching-reference': 'Correspondance des OID & Sources',
     'local-p12-cert-creation-verification': 'Certificats P12 de Test',
     'android-playstore': {
         title: 'Android / Playstore',
