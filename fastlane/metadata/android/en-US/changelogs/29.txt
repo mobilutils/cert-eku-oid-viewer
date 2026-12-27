@@ -1,0 +1,4 @@
+v1.28 highlights:
+- Improved RFC 5280 decoding: ASN.1 BIT STRINGs, CRL Distribution Points, UserNotice policy references, AKI colon-hex serials, and Ed448 key sizes.
+- Fixed IANA PEN & Apple OID labels; private OID count now includes Issuer attributes and IANs.
+- Clearer validity badges, chain linkage checks, Trusted CA retry/refresh, tablet layout, WCAG AA contrast, 48dp touch targets, and TalkBack support.

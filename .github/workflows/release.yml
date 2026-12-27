@@ -337,6 +337,7 @@ jobs:
             GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" python scripts/play_release.py \
               --aab "$RUNNER_TEMP/artifacts/aab/app-release.aab" \
               --mapping "$RUNNER_TEMP/artifacts/mapping/mapping.txt" \
+              --metadata-dir fastlane/metadata/android \
               --expected-version-code "$VERSION_CODE" \
               --release-name "$RELEASE_TAG" \
               --track "$TARGET_TRACK" \

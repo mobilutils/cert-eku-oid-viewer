@@ -1,0 +1,4 @@
+Nouveautés v1.28 :
+- Décodage RFC 5280 enrichi : BIT STRING ASN.1, points de distribution CRL, références UserNotice, numéros de série AKI en hex et clés Ed448.
+- Correction de libellés PEN IANA et OID Apple ; le compteur d'OID privés inclut désormais l'émetteur et les IAN.
+- Badges de validité clarifiés, vérification de chaîne AKI/SKI, bouton Actualiser des CA, affichage tablette, contraste WCAG AA, cibles 48dp et TalkBack.
