@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.mobilutils.cert_eku_oid_viewer.data.ManagedAppConfig
 import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.CertificateViewerTheme
 import io.github.mobilutils.cert_eku_oid_viewer.viewmodel.CertViewModel
 
@@ -35,7 +36,15 @@ data class KeyChainPickerHints(
     val port: Int = -1,
     val filterRsa: Boolean = false,
     val filterEc: Boolean = false,
-)
+) {
+    companion object {
+        fun fromManagedConfig(config: ManagedAppConfig): KeyChainPickerHints =
+            KeyChainPickerHints(
+                host = config.defaultHost,
+                port = config.defaultPort,
+            )
+    }
+}
 
 /**
  * Main entry point for Certificate Viewer.

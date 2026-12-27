@@ -42,8 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mobilutils.cert_eku_oid_viewer.R
 import io.github.mobilutils.cert_eku_oid_viewer.data.TrustedCaSummary
-import io.github.mobilutils.cert_eku_oid_viewer.model.ValidityStatus
-import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.LocalSemanticColors
 import io.github.mobilutils.cert_eku_oid_viewer.ui.theme.MonoMicro
 import io.github.mobilutils.cert_eku_oid_viewer.viewmodel.CaSheetState
 import java.time.ZoneId
@@ -270,34 +268,7 @@ private fun TrustedCaListItem(
     summary: TrustedCaSummary,
     onClick: () -> Unit,
 ) {
-    val semantic = LocalSemanticColors.current
-    val (badgeText, badgeBg, badgeFg) = when (summary.validityStatus) {
-        ValidityStatus.VALID -> Triple(
-            stringResource(R.string.badge_valid),
-            semantic.validContainer,
-            semantic.onValidContainer,
-        )
-        ValidityStatus.EXPIRING_SOON -> Triple(
-            stringResource(R.string.badge_expiring_soon),
-            semantic.warningContainer,
-            semantic.onWarningContainer,
-        )
-        ValidityStatus.EXPIRED -> Triple(
-            stringResource(R.string.badge_expired),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-        ValidityStatus.NOT_YET_VALID -> Triple(
-            stringResource(R.string.badge_not_yet_valid),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-        ValidityStatus.INVALID_WINDOW -> Triple(
-            stringResource(R.string.badge_invalid_window),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer,
-        )
-    }
+    val badgeStyle = validityBadgeStyle(summary.validityStatus)
 
     Column(
         modifier = Modifier
@@ -320,9 +291,9 @@ private fun TrustedCaListItem(
                 modifier = Modifier.weight(1f),
             )
             StatusPill(
-                text = badgeText,
-                containerColor = badgeBg,
-                contentColor = badgeFg,
+                text = badgeStyle.label,
+                containerColor = badgeStyle.containerColor,
+                contentColor = badgeStyle.contentColor,
             )
         }
 
