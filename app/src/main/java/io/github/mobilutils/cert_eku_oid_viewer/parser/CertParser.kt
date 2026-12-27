@@ -819,6 +819,10 @@ object CertParser {
                 val label = OidRegistry.getLabel(oid)
                 if (label != oid) "OID $oid ($label)" else "OID $oid"
             }
+            is ASN1BitString -> {
+                val bytes = obj.bytes
+                "BIT STRING (${bytes.size * 8 - obj.padBits} bits): ${formatColonHex(bytes)}"
+            }
             is ASN1String -> {
                 val typeName = obj.javaClass.simpleName.removePrefix("DER").removePrefix("DL")
                 "$typeName: \"${obj.string}\""
@@ -839,10 +843,6 @@ object CertParser {
             is ASN1GeneralizedTime -> runCatching {
                 "GeneralizedTime ${ISO_UTC_FORMATTER.format(obj.date.toInstant())}"
             }.getOrElse { "GeneralizedTime ${obj.time}" }
-            is ASN1BitString -> {
-                val bytes = obj.bytes
-                "BIT STRING (${bytes.size * 8 - obj.padBits} bits): ${formatColonHex(bytes)}"
-            }
             is ASN1OctetString -> formatOctetString(obj.octets, indent, depth + 1)
             is ASN1Null -> "NULL"
             else -> obj.toString()

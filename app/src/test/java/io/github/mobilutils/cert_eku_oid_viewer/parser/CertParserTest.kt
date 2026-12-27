@@ -219,6 +219,10 @@ class CertParserTest {
         assertFalse(ku.value.endsWith(", "))
         assertEquals("Digital Signature, Key Encipherment", ku.value)
 
+        // Verify All Extensions renders Key Usage BIT STRING instead of raw ASN1String hex
+        val kuAll = parsed.allExtensions.first { it.oid == "2.5.29.15" }
+        assertEquals("BIT STRING (3 bits): A0", kuAll.decodedValue)
+
         // Verify EKU includes Any Extended Key Usage and 802.1X EAP over LAN
         val eku = parsed.standardExtensions.first { it.oid == "2.5.29.37" }
         assertTrue(eku.value.contains("Any Extended Key Usage (2.5.29.37.0)"))
@@ -382,6 +386,32 @@ class CertParserTest {
         }
         val rendered = CertParser.asn1ToString(nested, indent = 0, depth = 0)
         assertTrue(rendered.contains("max ASN.1 depth"))
+    }
+
+    @Test
+    fun asn1ToStringFormatsDerBitStringWithPadBitsAndKeyUsage() {
+        // Equivalent to issue #24 example: #03020106 (padBits = 1, data = 0x06 -> 7 bits)
+        assertEquals(
+            "BIT STRING (7 bits): 06",
+            CertParser.asn1ToString(DERBitString(byteArrayOf(0x06), 1), indent = 0, depth = 0),
+        )
+
+        // Multi-byte bit string with pad bits (2 bytes = 16 bits - 7 pad bits = 9 bits)
+        assertEquals(
+            "BIT STRING (9 bits): A5:80",
+            CertParser.asn1ToString(
+                DERBitString(byteArrayOf(0xA5.toByte(), 0x80.toByte()), 7),
+                indent = 0,
+                depth = 0,
+            ),
+        )
+
+        // Key Usage extension (keyCertSign | cRLSign -> 0x06, 1 pad bit -> 7 bits)
+        val keyUsage = KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign)
+        assertEquals(
+            "BIT STRING (7 bits): 06",
+            CertParser.asn1ToString(keyUsage.toASN1Primitive(), indent = 0, depth = 0),
+        )
     }
 
     // ── Pure bcprov + JDK X.509 v3 Test Certificate Builder ───────────
