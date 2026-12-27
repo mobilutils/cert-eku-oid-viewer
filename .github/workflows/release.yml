@@ -261,13 +261,26 @@ jobs:
           VERIFY_OUTPUT="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
           printf '%s\n' "$VERIFY_OUTPUT"
 
-          DIGEST_COUNT="$(printf '%s\n' "$VERIFY_OUTPUT" | grep -cE '^Signer #[0-9]+ certificate SHA-256 digest:')"
-          if [ "$DIGEST_COUNT" -ne 1 ]; then
-            echo "::error::Expected exactly 1 signer certificate digest, found $DIGEST_COUNT."
+          DIGEST_LIST="$(printf '%s\n' "$VERIFY_OUTPUT" \
+            | grep -vE '^Source Stamp Signer' \
+            | grep -E '^(Signer #[0-9]+|V[0-9.]+ Signer:?) certificate SHA-256 digest:' \
+            | awk '{print $NF}' \
+            | tr -d ': \t\r' \
+            | tr '[:upper:]' '[:lower:]' \
+            | sort -u || true)"
+
+          if [ -z "$DIGEST_LIST" ]; then
+            echo "::error::No app signer certificate SHA-256 digest found in apksigner output."
             exit 1
           fi
 
-          ACTUAL_NORM="$(printf '%s\n' "$VERIFY_OUTPUT" | grep -E '^Signer #1 certificate SHA-256 digest:' | awk '{print $NF}' | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          DIGEST_COUNT="$(printf '%s\n' "$DIGEST_LIST" | wc -l | tr -d '[:space:]')"
+          if [ "$DIGEST_COUNT" -ne 1 ]; then
+            echo "::error::Expected exactly 1 unique app signer certificate digest, found $DIGEST_COUNT."
+            exit 1
+          fi
+
+          ACTUAL_NORM="$DIGEST_LIST"
           EXPECTED_NORM="$(printf '%s' "$EXPECTED_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
 
           if [ -z "$EXPECTED_NORM" ] || [ "${#EXPECTED_NORM}" -ne 64 ]; then
