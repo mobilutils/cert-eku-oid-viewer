@@ -17,6 +17,8 @@
     <string name="action_collapse_all">Collapse all sections</string>
     <string name="action_clear_selection">Return to home</string>
     <string name="action_retry_select">Select Certificate</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_refresh_cas">Refresh trusted CAs</string>
     <string name="action_clear_search">Clear search</string>
     <string name="action_copy_field">Copy %1$s</string>
     <string name="action_show_more">Show full value</string>

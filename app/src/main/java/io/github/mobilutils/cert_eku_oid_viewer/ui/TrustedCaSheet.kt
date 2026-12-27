@@ -96,6 +96,14 @@ fun TrustedCaBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.weight(1f),
                 )
+                if (sheetState is CaSheetState.Loaded) {
+                    IconButton(onClick = onRefresh) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_refresh),
+                            contentDescription = stringResource(R.string.action_refresh_cas),
+                        )
+                    }
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(
                         painter = painterResource(R.drawable.ic_close),
@@ -149,7 +157,7 @@ fun TrustedCaBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             OutlinedButton(onClick = onRefresh) {
-                                Text(text = stringResource(R.string.action_retry_select))
+                                Text(text = stringResource(R.string.action_retry))
                             }
                         }
                     }
