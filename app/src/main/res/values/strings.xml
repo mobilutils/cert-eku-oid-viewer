@@ -21,6 +21,10 @@
     <string name="action_refresh_cas">Refresh trusted CAs</string>
     <string name="action_clear_search">Clear search</string>
     <string name="action_copy_field">Copy %1$s</string>
+    <string name="action_copy_value">Copy value</string>
+    <string name="action_filter_private_oids">Filter by private enterprise OIDs</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
     <string name="action_show_more">Show full value</string>
     <string name="action_show_less">Show less</string>
     <string name="action_show_hex">SHOW HEX (%1$d B)</string>
