@@ -6,6 +6,7 @@ import android.security.KeyChainException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.mobilutils.cert_eku_oid_viewer.R
 import io.github.mobilutils.cert_eku_oid_viewer.data.EnterpriseProfileManager
 import io.github.mobilutils.cert_eku_oid_viewer.data.EnterpriseProfileState
 import io.github.mobilutils.cert_eku_oid_viewer.data.InstalledCaCatalog
@@ -104,7 +105,7 @@ class CertViewModel(
                 }
                 if (_profileState.value.disallowConfigCredentials) {
                     _infoMessage.value =
-                        "No certificate selected. Note: MDM policy DISALLOW_CONFIG_CREDENTIALS is active in this profile."
+                        application.getString(R.string.msg_no_cert_selected_disallow)
                 }
                 return@launch
             }
@@ -136,8 +137,7 @@ class CertViewModel(
 
             if (chain.isNullOrEmpty()) {
                 _state.value = CertViewState.Error(
-                    message = "No accessible certificate chain was found for this alias in the active profile. " +
-                        "If it has not been granted to this app yet, use the system KeyChain picker."
+                    message = application.getString(R.string.err_no_chain_for_alias),
                 )
                 return
             }
@@ -153,20 +153,23 @@ class CertViewModel(
             _state.value = CertViewState.Success(chain = parsedChain, selectedIndex = 0)
         } catch (e: KeyChainException) {
             _state.value = CertViewState.Error(
-                message = "KeyChain access error: ${e.message ?: "Unable to read credential"}",
+                message = application.getString(
+                    R.string.err_keychain_access,
+                    e.message ?: application.getString(R.string.err_keychain_unreadable),
+                ),
             )
         } catch (e: SecurityException) {
             _state.value = CertViewState.Error(
-                message = "Access denied for this certificate alias in the current profile.",
+                message = application.getString(R.string.err_access_denied_alias),
             )
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             _state.value = previousSuccess ?: CertViewState.Error(
-                message = "Certificate loading was interrupted.",
+                message = application.getString(R.string.err_loading_interrupted),
             )
         } catch (e: Exception) {
             _state.value = CertViewState.Error(
-                message = "Failed to parse certificate: ${e.message ?: e.javaClass.simpleName}",
+                message = application.getString(R.string.err_parse_cert, e.message ?: e.javaClass.simpleName),
             )
         }
     }
@@ -220,14 +223,14 @@ class CertViewModel(
                 val parsed = caRepository.loadFullCertificate(alias)
                 if (parsed == null) {
                     _state.value = CertViewState.Error(
-                        message = "Selected CA certificate is no longer available in AndroidCAStore.",
+                        message = application.getString(R.string.err_ca_unavailable),
                     )
                 } else {
                     _state.value = CertViewState.Success(chain = listOf(parsed), selectedIndex = 0)
                 }
             } catch (e: Exception) {
                 _state.value = CertViewState.Error(
-                    message = "Failed to parse CA certificate: ${e.message ?: e.javaClass.simpleName}",
+                    message = application.getString(R.string.err_parse_ca, e.message ?: e.javaClass.simpleName),
                 )
             }
         }
