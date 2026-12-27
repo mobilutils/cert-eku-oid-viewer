@@ -1,3 +1,4 @@
+import { Search } from 'nextra/components'
 import { Footer, Layout, Navbar } from 'nextra-theme-docs'
 import { getPageMap } from 'nextra/page-map'
 import LocaleSwitcher from '../../components/LocaleSwitcher'
@@ -22,17 +23,22 @@ export default async function LocaleLayout({ children, params }) {
 
     const footer = <Footer>Certificate EKU &amp; OID Viewer — mobilutils</Footer>
 
+    const search = (
+        <div className="locale-search-group">
+            <LocaleSwitcher />
+            <Search />
+        </div>
+    )
+
     return (
         <Layout
             navbar={navbar}
             footer={footer}
             pageMap={pageMap}
+            search={search}
             docsRepositoryBase="https://github.com/mobilutils/cert-eku-oid-viewer/tree/main/docs"
         >
             {children}
-            <div className="locale-switcher-container">
-                <LocaleSwitcher />
-            </div>
         </Layout>
     )
 }

@@ -1,6 +1,5 @@
 'use client'
 
-import { useState, useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { routes } from '../locales'
 
@@ -10,36 +9,18 @@ import { routes } from '../locales'
 //  - hrefs always include the basePath (GitHub Pages serves under /cert-eku-oid-viewer)
 //  - if the page has no twin in the other locale (see locales.js, generated), the
 //    button is rendered disabled with a tooltip instead of linking to a 404.
-const LOCALES = ['en', 'fr']
-const UNAVAILABLE = 'Not available in this language'
+const LOCALES = [
+    { code: 'en', label: 'EN', name: 'English' },
+    { code: 'fr', label: 'FR', name: 'Français' },
+]
 
-function buttonStyle(active, disabled) {
-    return {
-        padding: '4px 12px',
-        borderRadius: '4px',
-        border: active ? '2px solid #3b82f6' : '1px solid #e5e7eb',
-        background: active ? '#eff6ff' : 'transparent',
-        color: active ? '#1d4ed8' : 'inherit',
-        textDecoration: 'none',
-        cursor: disabled ? 'not-allowed' : 'pointer',
-        opacity: disabled ? 0.4 : 1,
-        fontSize: '14px',
-        fontWeight: active ? '600' : '400',
-    }
+const LABELS = {
+    en: { nav: 'Language', unavailable: 'Not available in this language' },
+    fr: { nav: 'Langue', unavailable: 'Non disponible dans cette langue' },
 }
 
 export default function LocaleSwitcher() {
-    const [mounted, setMounted] = useState(false)
     const pathname = usePathname() || '/'
-
-    useEffect(() => {
-        setMounted(true)
-    }, [])
-
-    // Render nothing during SSR to avoid hydration mismatch
-    if (!mounted) {
-        return null
-    }
 
     // usePathname never contains the basePath; prepend BASE_PATH explicitly for static export links.
     const base = process.env.BASE_PATH || ''
@@ -47,35 +28,40 @@ export default function LocaleSwitcher() {
         pathname.split(/[?#]/)[0].replace(/\.html$/, '').replace(/\/$/, '') || '/'
     const current = norm === '/fr' || norm.startsWith('/fr/') ? 'fr' : 'en'
     const page = norm.replace(/^\/(en|fr)(?=\/|$)/, '') || '/'
+    const { nav, unavailable } = LABELS[current]
 
-    const href = (l) => `${base}/${l}${page === '/' ? '/' : `${page}/`}`
-    const exists = (l) => l === current || (routes[l] && routes[l].includes(page))
+    const href = (code) => `${base}/${code}${page === '/' ? '/' : `${page}/`}`
+    const exists = (code) =>
+        code === current || (routes[code] && routes[code].includes(page))
 
     return (
-        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', justifyContent: 'center' }}>
-            {LOCALES.map((l) =>
-                exists(l) ? (
+        <nav className="locale-switcher" aria-label={nav}>
+            {LOCALES.map(({ code, label, name }) =>
+                exists(code) ? (
                     <a
-                        key={l}
-                        href={href(l)}
-                        hrefLang={l}
-                        aria-current={l === current ? 'true' : undefined}
-                        style={buttonStyle(l === current, false)}
+                        key={code}
+                        href={href(code)}
+                        hrefLang={code}
+                        aria-current={code === current ? 'true' : undefined}
+                        aria-label={name}
+                        title={name}
+                        className={`locale-switcher-btn${code === current ? ' is-active' : ''}`}
                     >
-                        {l.toUpperCase()}
+                        {label}
                     </a>
                 ) : (
                     <span
-                        key={l}
+                        key={code}
                         role="link"
                         aria-disabled="true"
-                        title={UNAVAILABLE}
-                        style={buttonStyle(false, true)}
+                        aria-label={`${name} — ${unavailable}`}
+                        title={unavailable}
+                        className="locale-switcher-btn is-disabled"
                     >
-                        {l.toUpperCase()}
+                        {label}
                     </span>
                 ),
             )}
-        </div>
+        </nav>
     )
 }
