@@ -80,11 +80,17 @@ object EnterpriseProfileManager {
 
         // UserManager.isManagedProfile is public from API 30 (Android 11); on Android 9-10
         // (API 28-29) we rely on DevicePolicyManager.isProfileOwnerApp().
-        val isManagedProfile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { userManager?.isManagedProfile == true }.getOrDefault(hasProfileOwner)
-        } else {
-            hasProfileOwner
-        }
+        val isManagedProfile = isManagedProfileCompat(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasProfileOwner = hasProfileOwner,
+            isManagedProfileFromSystem = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    userManager?.isManagedProfile == true
+                } else {
+                    hasProfileOwner
+                }
+            },
+        )
 
         val hasSiblingProfiles = runCatching {
             (userManager?.userProfiles?.size ?: 1) > 1
@@ -103,12 +109,12 @@ object EnterpriseProfileManager {
             }
         }.getOrElse { emptyList() }
 
-        val mode = when {
-            isManagedProfile -> ProfileMode.WORK_PROFILE_CONTAINER
-            isDeviceOwner -> ProfileMode.DEVICE_OWNER_MANAGED
-            hasSiblingProfiles || switchableProfiles.isNotEmpty() -> ProfileMode.PERSONAL_WITH_WORK_PROFILE
-            else -> ProfileMode.UNENROLLED
-        }
+        val mode = resolveProfileMode(
+            isManagedProfile = isManagedProfile,
+            isDeviceOwner = isDeviceOwner,
+            hasSiblingProfiles = hasSiblingProfiles,
+            hasSwitchableProfiles = switchableProfiles.isNotEmpty(),
+        )
 
         val managedConfig = readManagedConfig(context)
 
@@ -127,22 +133,54 @@ object EnterpriseProfileManager {
 
         return runCatching {
             val bundle = restrictionsManager.applicationRestrictions ?: return ManagedAppConfig()
-            val rawAliases = bundle.getString(KEY_PRECONFIGURED_ALIASES).orEmpty()
-            val aliases = rawAliases
-                .split(',', ';', '\n')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-
-            val host = bundle.getString(KEY_DEFAULT_HOST)?.trim()?.takeIf { it.isNotEmpty() }
-            val port = bundle.getInt(KEY_DEFAULT_PORT, -1)
-
-            ManagedAppConfig(
-                preconfiguredAliases = aliases,
-                defaultHost = host,
-                defaultPort = if (port in 1..65535) port else -1,
+            parseManagedConfig(
+                rawAliases = bundle.getString(KEY_PRECONFIGURED_ALIASES),
+                rawHost = bundle.getString(KEY_DEFAULT_HOST),
+                rawPort = bundle.getInt(KEY_DEFAULT_PORT, -1),
             )
         }.getOrElse { ManagedAppConfig() }
+    }
+
+    internal fun isManagedProfileCompat(
+        sdkInt: Int,
+        hasProfileOwner: Boolean,
+        isManagedProfileFromSystem: () -> Boolean,
+    ): Boolean = if (sdkInt >= Build.VERSION_CODES.R) {
+        runCatching { isManagedProfileFromSystem() }.getOrDefault(hasProfileOwner)
+    } else {
+        hasProfileOwner
+    }
+
+    internal fun resolveProfileMode(
+        isManagedProfile: Boolean,
+        isDeviceOwner: Boolean,
+        hasSiblingProfiles: Boolean,
+        hasSwitchableProfiles: Boolean,
+    ): ProfileMode = when {
+        isManagedProfile -> ProfileMode.WORK_PROFILE_CONTAINER
+        isDeviceOwner -> ProfileMode.DEVICE_OWNER_MANAGED
+        hasSiblingProfiles || hasSwitchableProfiles -> ProfileMode.PERSONAL_WITH_WORK_PROFILE
+        else -> ProfileMode.UNENROLLED
+    }
+
+    internal fun parseManagedConfig(
+        rawAliases: String?,
+        rawHost: String?,
+        rawPort: Int,
+    ): ManagedAppConfig {
+        val aliases = rawAliases.orEmpty()
+            .split(',', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+        val host = rawHost?.trim()?.takeIf { it.isNotEmpty() }
+
+        return ManagedAppConfig(
+            preconfiguredAliases = aliases,
+            defaultHost = host,
+            defaultPort = if (rawPort in 1..65535) rawPort else -1,
+        )
     }
 
     /**
