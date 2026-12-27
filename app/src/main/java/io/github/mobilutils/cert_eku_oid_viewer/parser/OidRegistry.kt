@@ -237,10 +237,10 @@ object OidRegistry {
         "1.2.840.113549.1.1.1" to ("RSA" to null),
         "1.2.840.10045.2.1" to ("EC" to null),
         "1.2.840.10040.4.1" to ("DSA" to null),
-        "1.3.101.110" to ("X25519" to 256),
-        "1.3.101.111" to ("X448" to 448),
-        "1.3.101.112" to ("Ed25519" to 256),
-        "1.3.101.113" to ("Ed448" to 448),
+        "1.3.101.110" to ("X25519" to 256), // 32 bytes
+        "1.3.101.111" to ("X448" to 448), // 56 bytes
+        "1.3.101.112" to ("Ed25519" to 256), // 32 bytes (RFC 8032 / RFC 8410)
+        "1.3.101.113" to ("Ed448" to 456), // 57 bytes encoded public key (RFC 8032 / RFC 8410)
 
         // Named EC curves (NIST, SECG, Brainpool)
         "1.2.840.10045.3.1.7" to ("secp256r1 (P-256)" to 256),

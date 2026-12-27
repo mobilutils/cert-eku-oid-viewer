@@ -87,4 +87,19 @@ class OidRegistryTest {
         assertEquals("Apple Developer ID Application (Code Signing)", OidRegistry.getLabel("1.2.840.113635.100.6.1.13"))
         assertEquals("Apple Pay Leaf Certificate Marker", OidRegistry.getLabel("1.2.840.113635.100.6.29"))
     }
+
+    @Test
+    fun keyAndCurveOidsReturnAccurateNamesAndBitSizes() {
+        assertEquals("RSA" to null, OidRegistry.resolveKeyOrCurve("1.2.840.113549.1.1.1"))
+        assertEquals("EC" to null, OidRegistry.resolveKeyOrCurve("1.2.840.10045.2.1"))
+        assertEquals("DSA" to null, OidRegistry.resolveKeyOrCurve("1.2.840.10040.4.1"))
+        assertEquals("X25519" to 256, OidRegistry.resolveKeyOrCurve("1.3.101.110"))
+        assertEquals("X448" to 448, OidRegistry.resolveKeyOrCurve("1.3.101.111"))
+        assertEquals("Ed25519" to 256, OidRegistry.resolveKeyOrCurve("1.3.101.112"))
+        assertEquals("Ed448" to 456, OidRegistry.resolveKeyOrCurve("1.3.101.113"))
+        assertEquals("secp256r1 (P-256)" to 256, OidRegistry.resolveKeyOrCurve("1.2.840.10045.3.1.7"))
+        assertEquals("secp384r1 (P-384)" to 384, OidRegistry.resolveKeyOrCurve("1.3.132.0.34"))
+        assertEquals("secp521r1 (P-521)" to 521, OidRegistry.resolveKeyOrCurve("1.3.132.0.35"))
+        assertNull(OidRegistry.resolveKeyOrCurve("1.2.3.4.5"))
+    }
 }
