@@ -23,7 +23,7 @@ This app follows Android standards ("by the book"): it works on **non-rooted dev
 - **App & VPN Credentials (`KeyChain`):** Pick installed certificates through the native Android KeyChain dialog (with optional host and port hints), or fetch an alias directly when it has been pre-granted by your EMM/MDM.
 - **Installed Trusted CAs (`AndroidCAStore`):** Browse and search User/MDM CA certificates separately from System Root CAs in the active profile.
 - **Deep X.509, EKU & Private OID Decoding:** Full ASN.1 decoding powered by Bouncy Castle, standard RFC 5280 extensions, Subject/Issuer attributes, IANA Private Enterprise Number vendor recognition, and search/filtering across every field and OID.
-- **Chain Verification Indicators:** Navigate Leaf → Intermediate → Root certificates and verify `SKI ↔ Issuer AKI` linkage as well as self-signed vs. self-issued status.
+- **Chain Verification Indicators:** Navigate Leaf → Intermediate → Root certificates and verify `AKI ↔ Parent SKI` linkage as well as self-signed vs. self-issued status.
 - **Raw Inspection & Copy:** Tap any field to copy it to the clipboard, inspect raw PEM and DER hex representations, and expand/collapse sections as needed.
 - **Android Enterprise & MDM Aware:** Automatically detects Personal, Work Profile (Managed), and Fully Managed Device containers, detects `DISALLOW_CONFIG_CREDENTIALS`, provides 1-tap profile switching when installed in sibling profiles, and reads Managed App Configuration keys (`preconfigured_aliases`, `default_host`, `default_port`).
 
