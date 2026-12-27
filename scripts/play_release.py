@@ -2,6 +2,15 @@
 """Upload an Android App Bundle + ProGuard mapping to Google Play and download
 the Play-signed universal APK.
 
+Supports recovery when Google Play commit succeeds (or was completed earlier)
+and universal APK generation/polling times out:
+  - Explicit `--download-only` / `--skip-upload` skips edit creation & upload.
+  - Default upload mode inspects Play's existing bundles & tracks before
+    uploading: if `expected_version_code` is already committed for the same
+    release name or identical AAB SHA-256, upload is safely skipped; if it
+    belongs to a different release with a different AAB SHA-256, execution
+    fails loudly to catch forgotten `versionCode` increments.
+
 Authentication uses Application Default Credentials / GOOGLE_APPLICATION_CREDENTIALS
 pointing to a temporary service-account JSON file with scope
 https://www.googleapis.com/auth/androidpublisher.
@@ -10,6 +19,7 @@ https://www.googleapis.com/auth/androidpublisher.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 import time
@@ -40,6 +50,14 @@ def _http_error_text(err: HttpError) -> str:
 
 def _is_draft_app_error(err: HttpError) -> bool:
     return DRAFT_APP_ERROR_SUBSTRING in _http_error_text(err).lower()
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest().lower()
 
 
 def _append_step_summary(markdown: str) -> None:
@@ -101,21 +119,63 @@ def _delete_edit_quietly(edits: Any, package_name: str, edit_id: str) -> None:
         pass
 
 
-def upload_and_commit(
-    service: Any,
+def _find_bundle_in_edit(
+    edits: Any,
     package_name: str,
+    edit_id: str,
+    version_code: int,
+) -> dict[str, Any] | None:
+    resp = edits.bundles().list(packageName=package_name, editId=edit_id).execute()
+    for bundle in resp.get("bundles", []) or []:
+        raw_vc = bundle.get("versionCode")
+        try:
+            if raw_vc is not None and int(raw_vc) == version_code:
+                return bundle
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _inspect_tracks_for_version(
+    edits: Any,
+    package_name: str,
+    edit_id: str,
+    version_code: int,
+) -> dict[str, dict[str, Any]]:
+    resp = edits.tracks().list(packageName=package_name, editId=edit_id).execute()
+    matches: dict[str, dict[str, Any]] = {}
+    for track_obj in resp.get("tracks", []) or []:
+        track_name = str(track_obj.get("track") or "")
+        if not track_name:
+            continue
+        for release in track_obj.get("releases", []) or []:
+            for raw_vc in release.get("versionCodes", []) or []:
+                try:
+                    if int(raw_vc) == version_code:
+                        matches[track_name] = release
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if track_name in matches:
+                break
+    return matches
+
+
+def _ensure_bundle_and_mapping_in_edit(
+    edits: Any,
+    package_name: str,
+    edit_id: str,
     aab_path: Path,
     mapping_path: Path,
-    track: str,
     expected_version_code: int,
-    release_name: str,
-    requested_status: str,
-) -> str:
-    edits = service.edits()
-    edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
-    print(f"Created Play edit session: {edit_id}")
-
-    try:
+    skip_bundle_upload: bool = False,
+) -> None:
+    if skip_bundle_upload:
+        print(
+            f"Bundle versionCode={expected_version_code} is already in Play's bundle "
+            f"library; skipping duplicate AAB upload."
+        )
+    else:
         print(f"Uploading bundle: {aab_path.name}")
         bundle_media = MediaFileUpload(
             str(aab_path),
@@ -136,24 +196,125 @@ def upload_and_commit(
             )
         print(f"Bundle uploaded and verified: versionCode={uploaded_version_code}")
 
-        print(f"Uploading ProGuard/R8 mapping: {mapping_path.name}")
-        mapping_media = MediaFileUpload(
-            str(mapping_path),
-            mimetype="application/octet-stream",
-            resumable=True,
+    print(f"Uploading ProGuard/R8 mapping: {mapping_path.name}")
+    mapping_media = MediaFileUpload(
+        str(mapping_path),
+        mimetype="application/octet-stream",
+        resumable=True,
+    )
+    edits.deobfuscationfiles().upload(
+        packageName=package_name,
+        editId=edit_id,
+        apkVersionCode=expected_version_code,
+        deobfuscationFileType="proguard",
+        media_body=mapping_media,
+    ).execute()
+    print("Deobfuscation mapping uploaded.")
+
+
+def upload_and_commit(
+    service: Any,
+    package_name: str,
+    aab_path: Path,
+    mapping_path: Path,
+    track: str,
+    expected_version_code: int,
+    release_name: str,
+    requested_status: str,
+) -> str:
+    edits = service.edits()
+    edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
+    print(f"Created Play edit session: {edit_id}")
+
+    try:
+        existing_bundle = _find_bundle_in_edit(
+            edits, package_name, edit_id, expected_version_code
         )
-        edits.deobfuscationfiles().upload(
-            packageName=package_name,
-            editId=edit_id,
-            apkVersionCode=uploaded_version_code,
-            deobfuscationFileType="proguard",
-            media_body=mapping_media,
-        ).execute()
-        print("Deobfuscation mapping uploaded.")
+        skip_bundle_upload = False
+
+        if existing_bundle is not None:
+            local_sha256 = _sha256_file(aab_path)
+            remote_sha256 = str(existing_bundle.get("sha256") or "").strip().lower()
+            sha256_matches = bool(remote_sha256 and remote_sha256 == local_sha256)
+            track_matches = _inspect_tracks_for_version(
+                edits, package_name, edit_id, expected_version_code
+            )
+            target_release = track_matches.get(track)
+
+            if target_release is not None:
+                existing_name = str(target_release.get("name") or "")
+                existing_status = str(target_release.get("status") or "already_uploaded")
+                if existing_name == release_name or sha256_matches:
+                    print(
+                        f"Bundle versionCode={expected_version_code} is already committed "
+                        f"on track '{track}' (release='{existing_name or release_name}', "
+                        f"status='{existing_status}'); skipping upload and proceeding to "
+                        f"universal APK download."
+                    )
+                    _delete_edit_quietly(edits, package_name, edit_id)
+                    _append_step_summary(
+                        f"### Google Play Upload Skipped (Already Committed)\n\n"
+                        f"`versionCode={expected_version_code}` is already committed on "
+                        f"Google Play; continuing directly to universal APK download.\n\n"
+                        f"- **Track:** `{track}`\n"
+                        f"- **Release:** `{existing_name or release_name}` "
+                        f"(`versionCode={expected_version_code}`)\n"
+                        f"- **Existing status:** `{existing_status}`"
+                    )
+                    return existing_status
+
+                raise RuntimeError(
+                    f"versionCode={expected_version_code} already exists on Google Play "
+                    f"track '{track}' under release '{existing_name}' (expected "
+                    f"'{release_name}', and AAB SHA-256 differs). Increment versionCode "
+                    f"in app/build.gradle.kts for a new release, or run with "
+                    f"--download-only if recovering an already-uploaded release."
+                )
+
+            same_name_other_tracks = [
+                t for t, rel in track_matches.items() if rel.get("name") == release_name
+            ]
+            conflicting_other_tracks = [
+                (t, str(rel.get("name") or ""))
+                for t, rel in track_matches.items()
+                if rel.get("name") != release_name
+            ]
+
+            if conflicting_other_tracks and not sha256_matches:
+                other_track, other_name = conflicting_other_tracks[0]
+                raise RuntimeError(
+                    f"versionCode={expected_version_code} already exists on Google Play "
+                    f"track '{other_track}' under release '{other_name}' (expected "
+                    f"'{release_name}', and AAB SHA-256 differs). Increment versionCode "
+                    f"in app/build.gradle.kts for a new release, or run with "
+                    f"--download-only if recovering an already-uploaded release."
+                )
+
+            if sha256_matches or same_name_other_tracks:
+                skip_bundle_upload = True
+            else:
+                raise RuntimeError(
+                    f"versionCode={expected_version_code} already exists in Google Play's "
+                    f"bundle library with a different SHA-256 "
+                    f"({remote_sha256 or 'unknown'} != {local_sha256}) and no matching "
+                    f"'{release_name}' track release. Increment versionCode for a new "
+                    f"release, or run with --download-only to download the existing APK."
+                )
+
+        _ensure_bundle_and_mapping_in_edit(
+            edits=edits,
+            package_name=package_name,
+            edit_id=edit_id,
+            aab_path=aab_path,
+            mapping_path=mapping_path,
+            expected_version_code=expected_version_code,
+            skip_bundle_upload=skip_bundle_upload,
+        )
 
         initial_status = "draft" if requested_status == "draft" else "completed"
         applied_status = initial_status
         fell_back_to_draft = False
+        commit_attempted = False
 
         try:
             _update_track(
@@ -161,31 +322,74 @@ def upload_and_commit(
                 package_name,
                 edit_id,
                 track,
-                uploaded_version_code,
+                expected_version_code,
                 release_name,
                 applied_status,
             )
-            print(f"Assigned release '{release_name}' to track '{track}' with status='{applied_status}'.")
+            print(
+                f"Assigned release '{release_name}' to track '{track}' "
+                f"with status='{applied_status}'."
+            )
+            edits.validate(packageName=package_name, editId=edit_id).execute()
+            commit_attempted = True
             edits.commit(packageName=package_name, editId=edit_id).execute()
         except HttpError as err:
-            if requested_status == "auto" and initial_status == "completed" and _is_draft_app_error(err):
-                print(
-                    "Google Play reported the app is still in draft state; "
-                    "retrying release assignment with status='draft'.",
-                    file=sys.stderr,
-                )
+            if (
+                requested_status == "auto"
+                and initial_status == "completed"
+                and _is_draft_app_error(err)
+            ):
                 applied_status = "draft"
                 fell_back_to_draft = True
-                _update_track(
-                    edits,
-                    package_name,
-                    edit_id,
-                    track,
-                    uploaded_version_code,
-                    release_name,
-                    applied_status,
-                )
-                edits.commit(packageName=package_name, editId=edit_id).execute()
+                if not commit_attempted:
+                    print(
+                        "Google Play reported the app is still in draft state before commit; "
+                        "updating active edit to status='draft'.",
+                        file=sys.stderr,
+                    )
+                    _update_track(
+                        edits,
+                        package_name,
+                        edit_id,
+                        track,
+                        expected_version_code,
+                        release_name,
+                        applied_status,
+                    )
+                    edits.validate(packageName=package_name, editId=edit_id).execute()
+                    edits.commit(packageName=package_name, editId=edit_id).execute()
+                else:
+                    print(
+                        "Google Play rejected commit because the app is still in draft state; "
+                        "discarding failed edit and retrying in a fresh edit with status='draft'.",
+                        file=sys.stderr,
+                    )
+                    _delete_edit_quietly(edits, package_name, edit_id)
+                    edit_id = edits.insert(packageName=package_name, body={}).execute()["id"]
+                    print(f"Created fresh retry Play edit session: {edit_id}")
+                    retained_bundle = _find_bundle_in_edit(
+                        edits, package_name, edit_id, expected_version_code
+                    )
+                    _ensure_bundle_and_mapping_in_edit(
+                        edits=edits,
+                        package_name=package_name,
+                        edit_id=edit_id,
+                        aab_path=aab_path,
+                        mapping_path=mapping_path,
+                        expected_version_code=expected_version_code,
+                        skip_bundle_upload=(retained_bundle is not None),
+                    )
+                    _update_track(
+                        edits,
+                        package_name,
+                        edit_id,
+                        track,
+                        expected_version_code,
+                        release_name,
+                        applied_status,
+                    )
+                    edits.validate(packageName=package_name, editId=edit_id).execute()
+                    edits.commit(packageName=package_name, editId=edit_id).execute()
             else:
                 raise
 
@@ -197,7 +401,7 @@ def upload_and_commit(
                 f"Google Play rejected `status: \"completed\"` because **{package_name}** "
                 f"is still in draft state (initial store onboarding not yet published).\n\n"
                 f"- **Track:** `{track}`\n"
-                f"- **Release:** `{release_name}` (`versionCode={uploaded_version_code}`)\n"
+                f"- **Release:** `{release_name}` (`versionCode={expected_version_code}`)\n"
                 f"- **Applied status:** `draft`\n\n"
                 f"Open Google Play Console to review and roll out this draft release when ready."
             )
@@ -205,7 +409,7 @@ def upload_and_commit(
             _append_step_summary(
                 f"### Google Play Release Committed\n\n"
                 f"- **Track:** `{track}`\n"
-                f"- **Release:** `{release_name}` (`versionCode={uploaded_version_code}`)\n"
+                f"- **Release:** `{release_name}` (`versionCode={expected_version_code}`)\n"
                 f"- **Applied status:** `{applied_status}`"
             )
 
@@ -296,15 +500,83 @@ def poll_and_download_universal_apk(
         raise
 
 
+def _emit_post_commit_recovery_guidance(
+    package_name: str,
+    version_code: int,
+    track: str,
+    applied_status: str,
+    release_name: str | None,
+    output_apk: Path,
+) -> None:
+    tag_hint = release_name or "<tag>"
+    gh_cmd = (
+        f"gh workflow run release.yml --ref {tag_hint} "
+        f"-f tag={tag_hint} -f track={track} -f download_only=true"
+    )
+    cli_cmd = (
+        f"python scripts/play_release.py --download-only "
+        f"--package-name {package_name} "
+        f"--expected-version-code {version_code} "
+        f"--output-apk {output_apk}"
+    )
+    print(
+        "\n"
+        "========================================================================\n"
+        f"RECOVERY GUIDANCE: Google Play release versionCode={version_code} IS ALREADY\n"
+        f"COMMITTED (track='{track}', status='{applied_status}').\n"
+        "Do NOT bump versionCode just to recover GitHub Release publication.\n\n"
+        "To finish downloading the Play-signed universal APK and publish the\n"
+        "GitHub Release:\n"
+        "  1. In GitHub Actions, click 'Re-run failed jobs' on this workflow run,\n"
+        "     OR dispatch release.yml in download-only mode:\n"
+        f"       {gh_cmd}\n"
+        "  2. Or run the script directly with --download-only:\n"
+        f"       {cli_cmd}\n"
+        "========================================================================",
+        file=sys.stderr,
+    )
+    _append_step_summary(
+        f"### Action Required: Universal APK Download Failed After Play Commit\n\n"
+        f"Google Play **already committed** `versionCode={version_code}` "
+        f"(track `{track}`, status `{applied_status}`), so **do not bump `versionCode`** "
+        f"just to publish the GitHub Release.\n\n"
+        f"#### Recovery options\n\n"
+        f"1. **Re-run failed jobs** on this GitHub Actions run (auto-detects the "
+        f"committed `versionCode` and skips duplicate upload), **or** trigger "
+        f"`workflow_dispatch` with `download_only=true`:\n"
+        f"   ```bash\n"
+        f"   {gh_cmd}\n"
+        f"   ```\n"
+        f"2. **Local CLI recovery (`--download-only`):**\n"
+        f"   ```bash\n"
+        f"   {cli_cmd}\n"
+        f"   ```"
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Upload AAB + ProGuard mapping to Google Play and download the universal APK."
     )
     parser.add_argument("--package-name", default=DEFAULT_PACKAGE_NAME)
-    parser.add_argument("--aab", type=Path, required=True, help="Path to app-release.aab")
-    parser.add_argument("--mapping", type=Path, required=True, help="Path to R8/ProGuard mapping.txt")
+    parser.add_argument(
+        "--aab",
+        type=Path,
+        default=None,
+        help="Path to app-release.aab (required unless --download-only / --skip-upload)",
+    )
+    parser.add_argument(
+        "--mapping",
+        type=Path,
+        default=None,
+        help="Path to R8/ProGuard mapping.txt (required unless --download-only / --skip-upload)",
+    )
     parser.add_argument("--expected-version-code", type=int, required=True)
-    parser.add_argument("--release-name", required=True, help="Release name shown in Play Console")
+    parser.add_argument(
+        "--release-name",
+        default=None,
+        help="Release name shown in Play Console (required unless --download-only / --skip-upload)",
+    )
     parser.add_argument("--track", default="production", help="Target Play track (default: production)")
     parser.add_argument(
         "--release-status",
@@ -319,18 +591,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=POLL_TIMEOUT_SECONDS,
         help="Max seconds to poll for generatedUniversalApk (default: 300)",
     )
+    parser.add_argument(
+        "--download-only",
+        "--skip-upload",
+        dest="download_only",
+        action="store_true",
+        help=(
+            "Skip Play bundle/mapping upload and track commit; directly poll and download "
+            "the Play-signed universal APK for --expected-version-code."
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
-    if not args.aab.is_file():
-        print(f"Error: AAB file not found: {args.aab}", file=sys.stderr)
-        return 1
-    if not args.mapping.is_file():
-        print(f"Error: mapping file not found: {args.mapping}", file=sys.stderr)
-        return 1
     if args.expected_version_code <= 0:
         print("Error: --expected-version-code must be positive.", file=sys.stderr)
         return 1
@@ -338,18 +614,49 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: --poll-timeout must be positive.", file=sys.stderr)
         return 1
 
+    if not args.download_only:
+        if args.aab is None:
+            print("Error: --aab is required unless --download-only is set.", file=sys.stderr)
+            return 1
+        if not args.aab.is_file():
+            print(f"Error: AAB file not found: {args.aab}", file=sys.stderr)
+            return 1
+        if args.mapping is None:
+            print("Error: --mapping is required unless --download-only is set.", file=sys.stderr)
+            return 1
+        if not args.mapping.is_file():
+            print(f"Error: mapping file not found: {args.mapping}", file=sys.stderr)
+            return 1
+        if not args.release_name:
+            print(
+                "Error: --release-name is required unless --download-only is set.",
+                file=sys.stderr,
+            )
+            return 1
+
+    play_committed = False
+    applied_status = "download_only"
+
     try:
         service = _build_service()
-        applied_status = upload_and_commit(
-            service=service,
-            package_name=args.package_name,
-            aab_path=args.aab,
-            mapping_path=args.mapping,
-            track=args.track,
-            expected_version_code=args.expected_version_code,
-            release_name=args.release_name,
-            requested_status=args.release_status,
-        )
+        if args.download_only:
+            print(
+                f"Download-only mode enabled: skipping Play upload/commit for "
+                f"{args.package_name} versionCode={args.expected_version_code}."
+            )
+        else:
+            applied_status = upload_and_commit(
+                service=service,
+                package_name=args.package_name,
+                aab_path=args.aab,
+                mapping_path=args.mapping,
+                track=args.track,
+                expected_version_code=args.expected_version_code,
+                release_name=args.release_name,
+                requested_status=args.release_status,
+            )
+            play_committed = True
+
         poll_and_download_universal_apk(
             service=service,
             package_name=args.package_name,
@@ -357,6 +664,20 @@ def main(argv: list[str] | None = None) -> int:
             output_apk=args.output_apk,
             timeout_seconds=args.poll_timeout,
         )
+
+        if args.download_only:
+            release_label = (
+                f"`{args.release_name}` (`versionCode={args.expected_version_code}`)"
+                if args.release_name
+                else f"`versionCode={args.expected_version_code}`"
+            )
+            _append_step_summary(
+                f"### Google Play Universal APK Downloaded (Download-Only Recovery)\n\n"
+                f"- **Package:** `{args.package_name}`\n"
+                f"- **Release:** {release_label}\n"
+                f"- **Output APK:** `{args.output_apk.name}`"
+            )
+
         _write_github_output(
             {
                 "applied_status": applied_status,
@@ -367,9 +688,27 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except HttpError as err:
         print(f"Google Play API error: {_http_error_text(err)}", file=sys.stderr)
+        if play_committed or args.download_only:
+            _emit_post_commit_recovery_guidance(
+                package_name=args.package_name,
+                version_code=args.expected_version_code,
+                track=args.track,
+                applied_status=applied_status,
+                release_name=args.release_name,
+                output_apk=args.output_apk,
+            )
         return 1
     except Exception as err:
         print(f"Release script failed: {err}", file=sys.stderr)
+        if play_committed or args.download_only:
+            _emit_post_commit_recovery_guidance(
+                package_name=args.package_name,
+                version_code=args.expected_version_code,
+                track=args.track,
+                applied_status=applied_status,
+                release_name=args.release_name,
+                output_apk=args.output_apk,
+            )
         return 1
 
 

@@ -22,4 +22,5 @@ No Ads, No Internet needed, No BS (as usual)
 ./gradlew assembleDebug
 ./gradlew testDebugUnitTest
 ./gradlew connectedDebugAndroidTest
+python3 -m unittest discover -s scripts -p "test_*.py" -v
 ```

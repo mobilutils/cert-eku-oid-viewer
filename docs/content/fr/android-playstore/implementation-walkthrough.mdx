@@ -220,7 +220,7 @@ pbcopy < <path-to-service-account.json>
 | Notification : *« There was a problem approving one of the gates »* | `build-aab` et `publish-release` déclarent tous deux `environment: production` ; le second n'entre en attente qu'à la fin du premier | Rafraîchir la page ; approuver `Build Signed AAB`, puis `Publish to Play & GitHub Release` lorsqu'il passe en `waiting` |
 | Bandeau GCP : *« Automatically disable exposed service account keys »* | Alerte standard de Google Cloud indiquant que les clés exposées publiquement sont désactivées automatiquement | Sans danger si la clé est stockée uniquement dans un secret d'environnement GitHub et supprimée en local |
 | L'étape `apksigner` quitte en erreur 1 alors que l'empreinte est identique | `build-tools/37.0.0` affiche `V3.0 Signer:` + `Source Stamp Signer:` au lieu de `Signer #1` | Accepter `Signer #N` et `V[0-9.]+ Signer:?`, exclure `Source Stamp Signer`, préserver les retours à la ligne (`tr -d ': \t\r'`) avant `sort -u` |
-| Relancer une release partiellement échouée échoue à l'upload Play | L'API Play a déjà committé le `versionCode` lors du run précédent | Ne pas ré-uploader le même `versionCode` ; incrémenter `versionCode` et `versionName` pour un nouveau test complet |
+| Relancer une release partiellement échouée après commit Play | L'API Play a déjà committé le `versionCode` lors du run précédent | Si seul le polling APK ou la GitHub Release a échoué, utiliser **Re-run failed jobs** ou `workflow_dispatch` depuis le tag avec `download_only=true` ; n'incrémenter `versionCode` et `versionName` que pour publier un nouveau correctif de code |
 
 ## Vérifications finales post-mise en place
 
