@@ -398,6 +398,83 @@ class CertParserTest {
     }
 
     @Test
+    fun decodesAkiSerialColonHexCrlDpSubfieldsAndUserNoticeRef() {
+        val kp = generateEcKeyPair()
+        val dn = X500Name("CN=rfc5280.corp.example,O=Acme")
+        val aki = AuthorityKeyIdentifier(
+            byteArrayOf(0x01, 0x02),
+            GeneralNames(GeneralName(dn)),
+            BigInteger("0123ABCD", 16),
+        )
+        val dpName = org.bouncycastle.asn1.x509.DistributionPointName(
+            org.bouncycastle.asn1.x509.DistributionPointName.NAME_RELATIVE_TO_CRL_ISSUER,
+            org.bouncycastle.asn1.x500.RDN(BCStyle.CN, org.bouncycastle.asn1.DERUTF8String("SubCRL")),
+        )
+        val crlDp = CRLDistPoint(
+            arrayOf(
+                DistributionPoint(
+                    dpName,
+                    org.bouncycastle.asn1.x509.ReasonFlags(
+                        org.bouncycastle.asn1.x509.ReasonFlags.keyCompromise or
+                            org.bouncycastle.asn1.x509.ReasonFlags.cACompromise,
+                    ),
+                    GeneralNames(GeneralName(dn)),
+                ),
+            ),
+        )
+        val noticeRef = org.bouncycastle.asn1.x509.NoticeReference(
+            "Acme PKI",
+            ASN1EncodableVector().apply {
+                add(ASN1Integer(BigInteger.ONE))
+                add(ASN1Integer(BigInteger.valueOf(7)))
+            },
+        )
+        val userNotice = org.bouncycastle.asn1.x509.UserNotice(noticeRef, "Internal policy notice")
+        val policyInfo = PolicyInformation(
+            ASN1ObjectIdentifier("1.3.6.1.4.1.99999.5.1"),
+            DERSequence(
+                ASN1EncodableVector().apply {
+                    add(PolicyQualifierInfo(PolicyQualifierId.id_qt_unotice, userNotice))
+                },
+            ),
+        )
+
+        val cert = buildSignedCert(
+            subject = dn,
+            issuer = dn,
+            subjectKey = kp,
+            issuerKey = kp,
+            serial = BigInteger.valueOf(7L),
+            notBefore = now.minus(1, ChronoUnit.DAYS),
+            notAfter = now.plus(30, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.authorityKeyIdentifier, false, aki)
+                addExtension(Extension.cRLDistributionPoints, false, crlDp)
+                addExtension(Extension.certificatePolicies, false, CertificatePolicies(policyInfo))
+            }.generate(),
+        )
+
+        val parsed = CertParser.parseCertificate(
+            cert = cert,
+            source = CertificateSource.KEYCHAIN,
+            alias = "rfc5280-subfields",
+        )
+
+        val akiExt = parsed.standardExtensions.first { it.oid == Extension.authorityKeyIdentifier.id }
+        assertTrue("Expected colon-hex serial in: ${akiExt.value}", akiExt.value.contains("Serial: 01:23:AB:CD"))
+
+        val cdpExt = parsed.standardExtensions.first { it.oid == Extension.cRLDistributionPoints.id }
+        assertTrue("Expected Relative Name in: ${cdpExt.value}", cdpExt.value.contains("Relative Name: CN=SubCRL"))
+        assertTrue("Expected Reasons in: ${cdpExt.value}", cdpExt.value.contains("keyCompromise"))
+        assertTrue("Expected Reasons in: ${cdpExt.value}", cdpExt.value.contains("cACompromise"))
+        assertTrue("Expected CRL Issuer in: ${cdpExt.value}", cdpExt.value.contains("CRL Issuer:"))
+
+        val polExt = parsed.standardExtensions.first { it.oid == Extension.certificatePolicies.id }
+        assertTrue("Expected noticeRef in: ${polExt.value}", polExt.value.contains("Acme PKI #1, 7"))
+        assertTrue("Expected explicitText in: ${polExt.value}", polExt.value.contains("Internal policy notice"))
+    }
+
+    @Test
     fun chainRoleMarksNonCaCertificateAtIntermediateIndexAsOther() {
         val rootKp = generateEcKeyPair()
         val nonCaKp = generateEcKeyPair()

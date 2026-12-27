@@ -23,6 +23,7 @@ import org.bouncycastle.asn1.ASN1Set
 import org.bouncycastle.asn1.ASN1String
 import org.bouncycastle.asn1.ASN1TaggedObject
 import org.bouncycastle.asn1.ASN1UTCTime
+import org.bouncycastle.asn1.x500.RDN
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
 import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
@@ -30,6 +31,7 @@ import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLDistPoint
 import org.bouncycastle.asn1.x509.Certificate
 import org.bouncycastle.asn1.x509.CertificatePolicies
+import org.bouncycastle.asn1.x509.DistributionPointName
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.Extensions
@@ -39,6 +41,7 @@ import org.bouncycastle.asn1.x509.GeneralSubtree
 import org.bouncycastle.asn1.x509.KeyUsage
 import org.bouncycastle.asn1.x509.NameConstraints
 import org.bouncycastle.asn1.x509.PolicyQualifierId
+import org.bouncycastle.asn1.x509.ReasonFlags
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
 import org.bouncycastle.asn1.x509.UserNotice
 import org.bouncycastle.util.encoders.Base64
@@ -511,7 +514,11 @@ object CertParser {
                         add("Issuer: $issuerText")
                     }
                     aki.authorityCertSerialNumber?.let { serial ->
-                        add("Serial: ${serial.toString(16).uppercase()}")
+                        val serialBytes = serial.toByteArray()
+                            .dropWhile { it == 0.toByte() }
+                            .ifEmpty { listOf(0.toByte()) }
+                            .toByteArray()
+                        add("Serial: ${formatColonHex(serialBytes)}")
                     }
                 }.joinToString("\n").ifEmpty { "N/A" }
             }.getOrElse { "Parse error: ${it.message}" }
@@ -554,12 +561,34 @@ object CertParser {
             val value = runCatching {
                 val crlDist = CRLDistPoint.getInstance(ext.parsedValue)
                 crlDist.distributionPoints.mapNotNull { dp ->
-                    val name = dp.distributionPoint?.name
-                    if (name is GeneralNames) {
-                        name.names.joinToString("\n") { decodeGeneralName(it).let { d -> "${d.typeLabel}: ${d.value}" } }
-                    } else {
-                        dp.toString()
+                    val parts = mutableListOf<String>()
+                    val dpName = dp.distributionPoint
+                    when {
+                        dpName == null -> Unit
+                        dpName.type == DistributionPointName.NAME_RELATIVE_TO_CRL_ISSUER -> {
+                            val rdn = runCatching { RDN.getInstance(dpName.name) }.getOrNull()
+                            if (rdn != null) {
+                                parts.add("Relative Name: ${X500Name(arrayOf(rdn))}")
+                            } else {
+                                parts.add("Relative Name: ${dpName.name}")
+                            }
+                        }
+                        dpName.name is GeneralNames -> parts.add(
+                            (dpName.name as GeneralNames).names.joinToString("\n") {
+                                decodeGeneralName(it).let { d -> "${d.typeLabel}: ${d.value}" }
+                            },
+                        )
+                        else -> parts.add(dpName.name.toString())
                     }
+                    dp.reasons?.let { reasons ->
+                        val labels = formatCrlReasonFlags(reasons)
+                        if (labels.isNotEmpty()) parts.add("Reasons: $labels")
+                    }
+                    dp.crlIssuer?.names?.takeIf { it.isNotEmpty() }?.let { issuers ->
+                        val issuerText = issuers.joinToString(", ") { decodeGeneralName(it).let { d -> "${d.typeLabel}: ${d.value}" } }
+                        parts.add("CRL Issuer: $issuerText")
+                    }
+                    parts.joinToString("\n").ifEmpty { null }
                 }.joinToString("\n").ifEmpty { "None" }
             }.getOrElse { "Parse error: ${it.message}" }
 
@@ -585,8 +614,27 @@ object CertParser {
                             when {
                                 qId == PolicyQualifierId.id_qt_cps && qVal != null -> "  CPS: ${asn1LeafString(qVal)}"
                                 qId == PolicyQualifierId.id_qt_unotice && qVal != null -> {
-                                    val notice = runCatching { UserNotice.getInstance(qVal).explicitText?.string }.getOrNull()
-                                    notice?.let { "  Notice: $it" }
+                                    val userNotice = runCatching { UserNotice.getInstance(qVal) }.getOrNull()
+                                    if (userNotice != null) {
+                                        val refText = userNotice.noticeRef?.let { ref ->
+                                            val org = ref.organization?.string.orEmpty()
+                                            val nums = ref.noticeNumbers?.joinToString(", ") { it.value.toString() }.orEmpty()
+                                            when {
+                                                org.isNotEmpty() && nums.isNotEmpty() -> "$org #$nums"
+                                                org.isNotEmpty() -> org
+                                                nums.isNotEmpty() -> "#$nums"
+                                                else -> null
+                                            }
+                                        }
+                                        val explicitText = userNotice.explicitText?.string
+                                        val combined = listOfNotNull(
+                                            refText?.let { "Ref: $it" },
+                                            explicitText,
+                                        ).joinToString(" — ")
+                                        combined.ifEmpty { null }?.let { "  Notice: $it" }
+                                    } else {
+                                        null
+                                    }
                                 }
                                 else -> null
                             }
@@ -673,7 +721,7 @@ object CertParser {
             }
             val decoded = if (oid == OID_MS_NTDS_OBJECT_SID && valObj is ASN1OctetString) {
                 val bytes = valObj.octets
-                if (bytes.all { it in 0x20..0x7E }) {
+                if (bytes.isNotEmpty() && bytes.all { it in 0x20..0x7E }) {
                     bytes.decodeToString()
                 } else {
                     decodeWindowsSidBytes(bytes) ?: formatColonHex(bytes)
@@ -902,6 +950,22 @@ object CertParser {
     private fun digestHex(algorithm: String, bytes: ByteArray): String {
         val digest = MessageDigest.getInstance(algorithm).digest(bytes)
         return formatColonHex(digest)
+    }
+
+    private fun formatCrlReasonFlags(flags: ReasonFlags): String {
+        val bits = flags.intValue()
+        val mapping = listOf(
+            ReasonFlags.unused to "unused",
+            ReasonFlags.keyCompromise to "keyCompromise",
+            ReasonFlags.cACompromise to "cACompromise",
+            ReasonFlags.affiliationChanged to "affiliationChanged",
+            ReasonFlags.superseded to "superseded",
+            ReasonFlags.cessationOfOperation to "cessationOfOperation",
+            ReasonFlags.certificateHold to "certificateHold",
+            ReasonFlags.privilegeWithdrawn to "privilegeWithdrawn",
+            ReasonFlags.aACompromise to "aACompromise",
+        )
+        return mapping.filter { (mask, _) -> (bits and mask) != 0 }.joinToString(", ") { it.second }
     }
 
     private fun formatColonHex(bytes: ByteArray): String =
