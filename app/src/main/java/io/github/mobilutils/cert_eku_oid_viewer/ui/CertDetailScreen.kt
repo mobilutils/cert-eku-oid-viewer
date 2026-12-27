@@ -907,13 +907,35 @@ private fun CertificateDetailView(
         stringResource(if (matched) R.string.chain_link_verified else R.string.chain_link_mismatch)
     }
     val (remainingText, remainingColor) = when (parsed.validityStatus) {
-        ValidityStatus.VALID -> "${parsed.daysUntilExpiry} days remaining" to semantic.validText
+        ValidityStatus.VALID -> {
+            val days = parsed.daysUntilExpiry.toInt()
+            pluralStringResource(R.plurals.validity_days_remaining, days, days) to semantic.validText
+        }
         ValidityStatus.EXPIRING_SOON -> {
-            val text = if (parsed.daysUntilExpiry == 0L) "Expires today" else "Expires in ${parsed.daysUntilExpiry} days"
+            val days = parsed.daysUntilExpiry.toInt()
+            val text = if (days == 0) {
+                stringResource(R.string.validity_expires_today)
+            } else {
+                pluralStringResource(R.plurals.validity_expires_in_days, days, days)
+            }
             text to semantic.warningText
         }
-        ValidityStatus.EXPIRED -> "Expired ${abs(parsed.daysUntilExpiry)} days ago" to MaterialTheme.colorScheme.error
-        ValidityStatus.NOT_YET_VALID -> "Valid in ${parsed.daysUntilValid} days" to MaterialTheme.colorScheme.error
+        ValidityStatus.EXPIRED -> {
+            val days = abs(parsed.daysUntilExpiry).toInt()
+            val text = if (days == 0) {
+                stringResource(R.string.validity_expired_today)
+            } else {
+                pluralStringResource(R.plurals.validity_expired_days_ago, days, days)
+            }
+            text to MaterialTheme.colorScheme.error
+        }
+        ValidityStatus.NOT_YET_VALID -> {
+            val days = parsed.daysUntilValid.toInt()
+            pluralStringResource(R.plurals.validity_valid_in_days, days, days) to MaterialTheme.colorScheme.error
+        }
+        ValidityStatus.INVALID_WINDOW -> {
+            stringResource(R.string.validity_invalid_window) to MaterialTheme.colorScheme.error
+        }
     }
 
     val allValidityRows = remember(parsed, chainLinkText, remainingText, remainingColor) {
@@ -1242,12 +1264,21 @@ private fun CertificateSummaryHeader(
             semantic.onWarningContainer,
         )
         ValidityStatus.EXPIRED -> Triple(
-            "${stringResource(R.string.badge_expired).uppercase()} · ${abs(parsed.daysUntilExpiry)}D AGO",
+            if (parsed.daysUntilExpiry == 0L) {
+                "${stringResource(R.string.badge_expired).uppercase()} · <24H"
+            } else {
+                "${stringResource(R.string.badge_expired).uppercase()} · ${abs(parsed.daysUntilExpiry)}D AGO"
+            },
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
         )
         ValidityStatus.NOT_YET_VALID -> Triple(
             "${stringResource(R.string.badge_not_yet_valid).uppercase()} · IN ${parsed.daysUntilValid}D",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
+        ValidityStatus.INVALID_WINDOW -> Triple(
+            stringResource(R.string.badge_invalid_window).uppercase(),
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
         )

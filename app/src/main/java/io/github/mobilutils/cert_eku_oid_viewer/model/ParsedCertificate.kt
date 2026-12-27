@@ -30,6 +30,7 @@ enum class ValidityStatus {
     EXPIRING_SOON,
     EXPIRED,
     NOT_YET_VALID,
+    INVALID_WINDOW,
 }
 
 /**

@@ -278,6 +278,11 @@ private fun TrustedCaListItem(
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer,
         )
+        ValidityStatus.INVALID_WINDOW -> Triple(
+            stringResource(R.string.badge_invalid_window),
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer,
+        )
     }
 
     Column(

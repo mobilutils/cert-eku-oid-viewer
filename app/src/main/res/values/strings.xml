@@ -75,6 +75,26 @@
     <string name="badge_expiring_soon">Expiring Soon</string>
     <string name="badge_expired">Expired</string>
     <string name="badge_not_yet_valid">Not Yet Valid</string>
+    <string name="badge_invalid_window">Invalid Window</string>
+    <string name="validity_expires_today">Expires today</string>
+    <string name="validity_expired_today">Expired today (&lt; 24h ago)</string>
+    <string name="validity_invalid_window">Invalid validity window (Not Before is after Not After)</string>
+    <plurals name="validity_days_remaining">
+        <item quantity="one">%1$d day remaining</item>
+        <item quantity="other">%1$d days remaining</item>
+    </plurals>
+    <plurals name="validity_expires_in_days">
+        <item quantity="one">Expires in %1$d day</item>
+        <item quantity="other">Expires in %1$d days</item>
+    </plurals>
+    <plurals name="validity_expired_days_ago">
+        <item quantity="one">Expired %1$d day ago</item>
+        <item quantity="other">Expired %1$d days ago</item>
+    </plurals>
+    <plurals name="validity_valid_in_days">
+        <item quantity="one">Valid in %1$d day</item>
+        <item quantity="other">Valid in %1$d days</item>
+    </plurals>
     <string name="badge_critical">Critical</string>
     <string name="badge_private_oid">Private OID (PEN #%1$s)</string>
     <string name="badge_self_signed">Self-Signed (Verified)</string>
