@@ -1,5 +1,4 @@
 import java.util.Properties
-import java.io.FileInputStream
 
 plugins {
     alias(libs.plugins.android.application)
@@ -9,8 +8,30 @@ plugins {
 
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
-    if (f.exists()) load(FileInputStream(f))
+    if (f.exists()) {
+        f.inputStream().use { load(it) }
+    }
 }
+
+val releaseStoreFilePath = System.getenv("UPLOAD_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("storeFile")?.trim()?.takeIf { it.isNotBlank() }
+val releaseStorePassword = System.getenv("UPLOAD_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("storePassword")?.trim()?.takeIf { it.isNotBlank() }
+val releaseKeyAlias = System.getenv("UPLOAD_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyAlias")?.trim()?.takeIf { it.isNotBlank() }
+val releaseKeyPassword = System.getenv("UPLOAD_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyPassword")?.trim()?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = releaseStoreFilePath?.let { path ->
+    val candidate = File(path)
+    if (candidate.isAbsolute) candidate else rootProject.file(path)
+}
+
+val hasReleaseSigning = releaseStoreFile != null &&
+    releaseStoreFile.isFile &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
 
 android {
     namespace = "io.github.mobilutils.cert_eku_oid_viewer"
@@ -26,18 +47,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    signingConfigs {
-        create("release") {
-            storeFile = file("/Users/enola/android-keystore/cert-eku-oid-viewer/cert-eku-oid-viewer_upload-keystore.jks")
-            storePassword = keystoreProps["storePassword"] as String
-            keyAlias = "upload"
-            keyPassword = keystoreProps["keyPassword"] as String
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
