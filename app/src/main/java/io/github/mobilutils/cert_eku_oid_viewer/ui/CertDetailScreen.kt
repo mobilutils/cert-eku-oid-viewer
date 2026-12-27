@@ -295,6 +295,8 @@ fun CertDetailScreen(
 
                     is CertViewState.Error -> ErrorView(
                         message = currentState.message,
+                        hasPreviousCert = currentState.previousSuccess != null,
+                        onReturnToPrevious = { viewModel.restorePreviousSuccess() },
                         onSelectCertificate = { onLaunchKeyChainPicker(defaultHints) },
                         onOpenCaSheet = { viewModel.openCaSheet() },
                     )
@@ -737,6 +739,8 @@ private fun LoadingView() {
 @Composable
 private fun ErrorView(
     message: String,
+    hasPreviousCert: Boolean,
+    onReturnToPrevious: () -> Unit,
     onSelectCertificate: () -> Unit,
     onOpenCaSheet: () -> Unit,
 ) {
@@ -774,6 +778,14 @@ private fun ErrorView(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(text = stringResource(R.string.action_select_keychain_cert))
+        }
+        if (hasPreviousCert) {
+            FilledTonalButton(
+                onClick = onReturnToPrevious,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(text = stringResource(R.string.action_return_previous_cert))
+            }
         }
         OutlinedButton(
             onClick = onOpenCaSheet,
