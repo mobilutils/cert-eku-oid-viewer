@@ -1045,6 +1045,7 @@ private fun CertificateDetailView(
         item(key = "summary_header") {
             CertificateSummaryHeader(
                 parsed = parsed,
+                chainLinkMatch = chainLinkMatch,
                 isPenFilterActive = isPenFilterActive,
                 onTogglePenFilter = {
                     searchQuery = if (isPenFilterActive) "" else PEN_FILTER_TOKEN
@@ -1248,6 +1249,7 @@ private fun ChainSelectorBar(
 @Composable
 private fun CertificateSummaryHeader(
     parsed: ParsedCertificate,
+    chainLinkMatch: Boolean?,
     isPenFilterActive: Boolean,
     onTogglePenFilter: () -> Unit,
 ) {
@@ -1255,8 +1257,8 @@ private fun CertificateSummaryHeader(
     val (statusLabel, statusBg, statusFg) = when (parsed.validityStatus) {
         ValidityStatus.VALID -> Triple(
             "${stringResource(R.string.badge_valid).uppercase()} · ${parsed.daysUntilExpiry}D",
-            semantic.validContainer,
-            semantic.onValidContainer,
+            if (chainLinkMatch == false) semantic.warningContainer else semantic.validContainer,
+            if (chainLinkMatch == false) semantic.onWarningContainer else semantic.onValidContainer,
         )
         ValidityStatus.EXPIRING_SOON -> Triple(
             "${stringResource(R.string.badge_expiring_soon).uppercase()} · ${parsed.daysUntilExpiry}D",
@@ -1336,6 +1338,13 @@ private fun CertificateSummaryHeader(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+
+                Text(
+                    text = stringResource(R.string.validity_dates_only_note),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                 )
 
