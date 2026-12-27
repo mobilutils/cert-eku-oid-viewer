@@ -41,8 +41,8 @@ android {
         applicationId = "io.github.mobilutils.cert_eku_oid_viewer"
         minSdk = 28
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.17"
+        versionCode = 19
+        versionName = "1.18"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

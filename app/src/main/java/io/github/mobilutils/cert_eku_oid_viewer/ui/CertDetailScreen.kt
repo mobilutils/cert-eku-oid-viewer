@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -353,8 +354,13 @@ private fun IdleView(
         port = profileState.managedConfig.defaultPort,
     )
 
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
         modifier = Modifier
+            .widthIn(max = 720.dp)
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
@@ -373,11 +379,6 @@ private fun IdleView(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(40.dp),
-        )
-
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineMedium,
         )
 
         Text(
@@ -599,6 +600,7 @@ private fun IdleView(
                 modifier = Modifier.padding(10.dp),
             )
         }
+    }
     }
 }
 
@@ -1026,8 +1028,14 @@ private fun CertificateDetailView(
         }
     }
 
-    LazyColumn(
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .widthIn(max = 720.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
     ) {
         if (chain.size > 1) {
@@ -1180,6 +1188,7 @@ private fun CertificateDetailView(
                 }
             }
         }
+    }
     }
 }
 
@@ -2248,7 +2257,16 @@ private fun copyTextToClipboard(
 ) {
     try {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+        if (clipboard == null) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = context.getString(R.string.copy_failed, "clipboard service unavailable"),
+                    duration = SnackbarDuration.Short,
+                )
+            }
+            return
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
         // Android 13+ (API 33+) shows a native clipboard confirmation overlay automatically.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             scope.launch {

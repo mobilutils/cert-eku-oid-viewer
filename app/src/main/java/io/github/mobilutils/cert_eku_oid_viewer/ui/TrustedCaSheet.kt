@@ -66,7 +66,13 @@ fun TrustedCaBottomSheet(
 ) {
     val modalState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var initializedDefaultTab by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+
+    if (!initializedDefaultTab && sheetState is CaSheetState.Loaded) {
+        selectedTab = if (sheetState.catalog.userAndMdmCas.isEmpty()) 1 else 0
+        initializedDefaultTab = true
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
