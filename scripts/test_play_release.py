@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import io
 import os
@@ -119,15 +120,17 @@ class FakePlayService:
         existing_bundles: list[dict[str, Any]] | None = None,
         existing_tracks: list[dict[str, Any]] | None = None,
         uploaded_version_code: int = 28,
+        track_get_error: Exception | None = None,
         validate_errors: list[Exception | None] | None = None,
         commit_errors: list[Exception | None] | None = None,
         retain_bundle_on_failed_commit: bool = True,
         generated_apk_responses: list[Any] | None = None,
         apk_bytes: bytes = b"PK\x03\x04fake-play-signed-universal-apk",
     ) -> None:
-        self.bundles_library: list[dict[str, Any]] = list(existing_bundles or [])
-        self.tracks_state: list[dict[str, Any]] = list(existing_tracks or [])
+        self.bundles_library: list[dict[str, Any]] = copy.deepcopy(existing_bundles or [])
+        self.tracks_state: list[dict[str, Any]] = copy.deepcopy(existing_tracks or [])
         self.uploaded_version_code = uploaded_version_code
+        self.track_get_error = track_get_error
         self.validate_errors: list[Exception | None] = list(validate_errors or [])
         self.commit_errors: list[Exception | None] = list(commit_errors or [])
         self.retain_bundle_on_failed_commit = retain_bundle_on_failed_commit
@@ -145,8 +148,10 @@ class FakePlayService:
         self.validated_edits: list[str] = []
         self.bundle_uploads: list[tuple[str, str]] = []
         self.mapping_uploads: list[tuple[str, int, str]] = []
+        self.track_gets: list[tuple[str, str]] = []
         self.track_updates: list[tuple[str, str, dict[str, Any]]] = []
         self._pending_edit_bundles: dict[str, list[dict[str, Any]]] = {}
+        self._pending_edit_tracks: dict[str, dict[str, dict[str, Any]]] = {}
         self._closed_edits: set[str] = set()
         self.edits_called = False
 
@@ -165,6 +170,7 @@ class FakePlayService:
                     parent._next_edit_num += 1
                     parent.created_edits.append(edit_id)
                     parent._pending_edit_bundles[edit_id] = []
+                    parent._pending_edit_tracks[edit_id] = {}
                     return {"id": edit_id}
 
                 return _Exec(_run)
@@ -173,6 +179,7 @@ class FakePlayService:
                 def _run() -> dict[str, Any]:
                     parent.deleted_edits.append(editId)
                     parent._closed_edits.add(editId)
+                    parent._pending_edit_tracks.pop(editId, None)
                     if not parent.retain_bundle_on_failed_commit:
                         parent._pending_edit_bundles.pop(editId, None)
                     return {}
@@ -199,6 +206,7 @@ class FakePlayService:
                         if err is not None:
                             # Simulate Play API closing/tainting editId on failed commit
                             parent._closed_edits.add(editId)
+                            parent._pending_edit_tracks.pop(editId, None)
                             if parent.retain_bundle_on_failed_commit:
                                 parent.bundles_library.extend(
                                     parent._pending_edit_bundles.pop(editId, [])
@@ -209,6 +217,16 @@ class FakePlayService:
                     parent.committed_edits.append(editId)
                     parent._closed_edits.add(editId)
                     parent.bundles_library.extend(parent._pending_edit_bundles.pop(editId, []))
+                    pending_tracks = parent._pending_edit_tracks.pop(editId, {})
+                    for track_name, track_obj in pending_tracks.items():
+                        replaced = False
+                        for idx, existing_track in enumerate(parent.tracks_state):
+                            if existing_track.get("track") == track_name:
+                                parent.tracks_state[idx] = copy.deepcopy(track_obj)
+                                replaced = True
+                                break
+                        if not replaced:
+                            parent.tracks_state.append(copy.deepcopy(track_obj))
                     return {"id": editId}
 
                 return _Exec(_run)
@@ -273,10 +291,39 @@ class FakePlayService:
 
             def tracks(self) -> Any:
                 class TracksResource:
+                    def get(self, packageName: str, editId: str, track: str) -> _Exec:
+                        def _run() -> dict[str, Any]:
+                            parent._assert_edit_open(editId)
+                            parent.track_gets.append((editId, track))
+                            if parent.track_get_error is not None:
+                                raise parent.track_get_error
+                            pending = parent._pending_edit_tracks.get(editId, {})
+                            if track in pending:
+                                return copy.deepcopy(pending[track])
+                            for track_obj in parent.tracks_state:
+                                if track_obj.get("track") == track:
+                                    return copy.deepcopy(track_obj)
+                            raise _make_http_error(404, f"Track '{track}' not found.")
+
+                        return _Exec(_run)
+
                     def list(self, packageName: str, editId: str) -> _Exec:
                         def _run() -> dict[str, Any]:
                             parent._assert_edit_open(editId)
-                            return {"tracks": list(parent.tracks_state)}
+                            pending = parent._pending_edit_tracks.get(editId, {})
+                            merged: list[dict[str, Any]] = []
+                            seen: set[str] = set()
+                            for track_obj in parent.tracks_state:
+                                t_name = str(track_obj.get("track") or "")
+                                if t_name in pending:
+                                    merged.append(copy.deepcopy(pending[t_name]))
+                                else:
+                                    merged.append(copy.deepcopy(track_obj))
+                                seen.add(t_name)
+                            for t_name, track_obj in pending.items():
+                                if t_name not in seen:
+                                    merged.append(copy.deepcopy(track_obj))
+                            return {"tracks": merged}
 
                         return _Exec(_run)
 
@@ -289,8 +336,10 @@ class FakePlayService:
                     ) -> _Exec:
                         def _run() -> dict[str, Any]:
                             parent._assert_edit_open(editId)
-                            parent.track_updates.append((editId, track, body))
-                            return body
+                            stored = {"track": track, **copy.deepcopy(body)}
+                            parent._pending_edit_tracks.setdefault(editId, {})[track] = stored
+                            parent.track_updates.append((editId, track, copy.deepcopy(body)))
+                            return copy.deepcopy(stored)
 
                         return _Exec(_run)
 
@@ -702,6 +751,296 @@ class PlayReleaseTests(unittest.TestCase):
         self.assertEqual(service.committed_edits, [])
         self.assertEqual(service.deleted_edits, ["edit-1"])
         self.assertNotIn("RECOVERY GUIDANCE", stderr.getvalue())
+
+    def test_draft_release_preserves_existing_active_staged_and_unrelated_draft_entries(
+        self,
+    ) -> None:
+        existing_completed = {
+            "name": "v1.25",
+            "versionCodes": ["26"],
+            "status": "completed",
+            "releaseNotes": [{"language": "en-US", "text": "Stable release"}],
+        }
+        existing_staged = {
+            "name": "v1.26",
+            "versionCodes": ["27"],
+            "status": "inProgress",
+            "userFraction": 0.25,
+        }
+        stale_same_name_draft = {
+            "name": "v1.27",
+            "versionCodes": ["25"],
+            "status": "draft",
+        }
+        service = FakePlayService(
+            existing_tracks=[
+                {
+                    "track": "production",
+                    "releases": [existing_completed, existing_staged, stale_same_name_draft],
+                }
+            ]
+        )
+        with mock.patch.object(play_release, "_build_service", return_value=service):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--track",
+                    "production",
+                    "--release-status",
+                    "draft",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(service.track_gets, [("edit-1", "production")])
+        self.assertEqual(len(service.track_updates), 1)
+        updated_releases = service.track_updates[0][2]["releases"]
+        self.assertEqual(
+            updated_releases,
+            [
+                existing_completed,
+                existing_staged,
+                {"name": "v1.27", "versionCodes": ["28"], "status": "draft"},
+            ],
+        )
+        self.assertIn("Preserved existing track entries:** `2`", self.summary_path.read_text())
+
+    def test_completed_release_drops_superseded_entries_and_preserves_higher_draft(self) -> None:
+        higher_draft = {
+            "name": "v2.0-preview",
+            "versionCodes": ["35"],
+            "status": "draft",
+            "releaseNotes": [{"language": "en-US", "text": "Preview"}],
+        }
+        service = FakePlayService(
+            existing_tracks=[
+                {
+                    "track": "production",
+                    "releases": [
+                        {"name": "v1.25", "versionCodes": ["26"], "status": "completed"},
+                        {"name": "v1.26-draft", "versionCodes": ["27"], "status": "draft"},
+                        higher_draft,
+                    ],
+                }
+            ]
+        )
+        with mock.patch.object(play_release, "_build_service", return_value=service):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--track",
+                    "production",
+                    "--release-status",
+                    "completed",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(service.track_updates), 1)
+        self.assertEqual(
+            service.track_updates[0][2]["releases"],
+            [
+                {"name": "v1.27", "versionCodes": ["28"], "status": "completed"},
+                higher_draft,
+            ],
+        )
+        self.assertIn("Preserved existing track entries:** `1`", self.summary_path.read_text())
+
+    def test_completed_release_blocks_in_progress_or_halted_track_without_override(self) -> None:
+        for blocking_status in ("inProgress", "halted"):
+            with self.subTest(blocking_status=blocking_status):
+                blocking_release: dict[str, Any] = {
+                    "name": "v1.26",
+                    "versionCodes": ["27"],
+                    "status": blocking_status,
+                }
+                if blocking_status == "inProgress":
+                    blocking_release["userFraction"] = 0.1
+                service = FakePlayService(
+                    existing_tracks=[
+                        {
+                            "track": "production",
+                            "releases": [
+                                {"name": "v1.25", "versionCodes": ["26"], "status": "completed"},
+                                blocking_release,
+                            ],
+                        }
+                    ]
+                )
+                stderr = io.StringIO()
+                with (
+                    mock.patch.object(play_release, "_build_service", return_value=service),
+                    mock.patch("sys.stderr", stderr),
+                ):
+                    rc = play_release.main(
+                        [
+                            "--aab",
+                            str(self.aab_path),
+                            "--mapping",
+                            str(self.mapping_path),
+                            "--expected-version-code",
+                            "28",
+                            "--release-name",
+                            "v1.27",
+                            "--track",
+                            "production",
+                            "--output-apk",
+                            str(self.output_apk),
+                        ]
+                    )
+
+                self.assertEqual(rc, 1)
+                self.assertEqual(service.bundle_uploads, [])
+                self.assertEqual(service.mapping_uploads, [])
+                self.assertEqual(service.track_updates, [])
+                self.assertEqual(service.committed_edits, [])
+                self.assertEqual(service.deleted_edits, ["edit-1"])
+                err_text = stderr.getvalue()
+                self.assertIn("--allow-replace-staged", err_text)
+                self.assertIn("allow_replace_staged=true", err_text)
+                self.assertNotIn("RECOVERY GUIDANCE", err_text)
+
+    def test_completed_release_replaces_staged_or_halted_when_allow_replace_staged_set(
+        self,
+    ) -> None:
+        higher_draft = {"name": "v2.0-rc1", "versionCodes": ["30"], "status": "draft"}
+        service = FakePlayService(
+            existing_tracks=[
+                {
+                    "track": "production",
+                    "releases": [
+                        {"name": "v1.25", "versionCodes": ["26"], "status": "completed"},
+                        {
+                            "name": "v1.26",
+                            "versionCodes": ["27"],
+                            "status": "inProgress",
+                            "userFraction": 0.5,
+                        },
+                        higher_draft,
+                    ],
+                }
+            ]
+        )
+        with mock.patch.object(play_release, "_build_service", return_value=service):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--track",
+                    "production",
+                    "--allow-replace-staged",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            service.track_updates[0][2]["releases"],
+            [
+                {"name": "v1.27", "versionCodes": ["28"], "status": "completed"},
+                higher_draft,
+            ],
+        )
+        summary_text = self.summary_path.read_text()
+        self.assertIn("Replaced staged/halted entries (`--allow-replace-staged`):** `1`", summary_text)
+        self.assertIn("Preserved existing track entries:** `1`", summary_text)
+
+    def test_auto_draft_fallback_on_same_edit_preserves_preexisting_lower_draft(self) -> None:
+        existing_draft = {"name": "v1.26", "versionCodes": ["27"], "status": "draft"}
+        draft_err = _make_http_error(
+            400, "Only releases with status draft may be created on draft app."
+        )
+        service = FakePlayService(
+            existing_tracks=[{"track": "internal", "releases": [existing_draft]}],
+            validate_errors=[draft_err, None],
+        )
+        with mock.patch.object(play_release, "_build_service", return_value=service):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--track",
+                    "internal",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(service.track_updates), 2)
+        # Initial completed attempt dropped lower-vc draft; same-edit draft fallback restored it!
+        self.assertEqual(
+            service.track_updates[0][2]["releases"],
+            [{"name": "v1.27", "versionCodes": ["28"], "status": "completed"}],
+        )
+        self.assertEqual(
+            service.track_updates[1][2]["releases"],
+            [
+                existing_draft,
+                {"name": "v1.27", "versionCodes": ["28"], "status": "draft"},
+            ],
+        )
+
+    def test_non_404_track_get_http_error_aborts_and_deletes_edit(self) -> None:
+        service = FakePlayService(
+            track_get_error=_make_http_error(403, "Forbidden reading track.")
+        )
+        stderr = io.StringIO()
+        with (
+            mock.patch.object(play_release, "_build_service", return_value=service),
+            mock.patch("sys.stderr", stderr),
+        ):
+            rc = play_release.main(
+                [
+                    "--aab",
+                    str(self.aab_path),
+                    "--mapping",
+                    str(self.mapping_path),
+                    "--expected-version-code",
+                    "28",
+                    "--release-name",
+                    "v1.27",
+                    "--output-apk",
+                    str(self.output_apk),
+                ]
+            )
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(service.bundle_uploads, [])
+        self.assertEqual(service.committed_edits, [])
+        self.assertEqual(service.deleted_edits, ["edit-1"])
+        self.assertIn("403", stderr.getvalue())
 
     def test_cli_validation_rejects_missing_upload_args_without_download_only(self) -> None:
         cases = [

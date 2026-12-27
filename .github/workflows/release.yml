@@ -34,6 +34,11 @@ on:
         required: false
         default: false
         type: boolean
+      allow_replace_staged:
+        description: 'Allow a completed release to replace an active staged (inProgress) or halted release on the target track'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -292,6 +297,7 @@ jobs:
           INPUT_TRACK: ${{ inputs.track }}
           INPUT_STATUS: ${{ inputs.release_status }}
           DOWNLOAD_ONLY: ${{ inputs.download_only }}
+          ALLOW_REPLACE_STAGED: ${{ inputs.allow_replace_staged }}
         run: |
           set -euo pipefail
           if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
@@ -324,6 +330,10 @@ jobs:
               --track "$TARGET_TRACK" \
               --output-apk "$APK_PATH"
           else
+            EXTRA_ARGS=()
+            if [ "${ALLOW_REPLACE_STAGED:-false}" = "true" ]; then
+              EXTRA_ARGS+=(--allow-replace-staged)
+            fi
             GOOGLE_APPLICATION_CREDENTIALS="$SA_PATH" python scripts/play_release.py \
               --aab "$RUNNER_TEMP/artifacts/aab/app-release.aab" \
               --mapping "$RUNNER_TEMP/artifacts/mapping/mapping.txt" \
@@ -331,6 +341,7 @@ jobs:
               --release-name "$RELEASE_TAG" \
               --track "$TARGET_TRACK" \
               --release-status "$REQUESTED_STATUS" \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
               --output-apk "$APK_PATH"
           fi
 

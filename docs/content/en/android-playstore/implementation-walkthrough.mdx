@@ -221,6 +221,7 @@ pbcopy < <path-to-service-account.json>
 | GCP banner: *"Automatically disable exposed service account keys"* | Standard Google Cloud notice warning that leaked keys in public repos are auto-disabled | Safe to proceed when storing the key only in GitHub Environment Secrets and deleting the local copy |
 | `apksigner` step exits 1 even though the digest matches | `build-tools/37.0.0` prints `V3.0 Signer:` + `Source Stamp Signer:` instead of `Signer #1` | Match both `Signer #N` and `V[0-9.]+ Signer:?`, exclude `Source Stamp Signer`, keep newlines (`tr -d ': \t\r'`) before `sort -u` |
 | Re-running a partially failed release after Play commit | Play API already committed `versionCode` during the earlier run | If only APK polling or GitHub Release failed, click **Re-run failed jobs** or dispatch `release.yml` from the tag with `download_only=true`; bump `versionCode` and `versionName` only when shipping new code changes |
+| Publishing while a track has an `inProgress` or `halted` rollout | `play_release.py` guards against silently clobbering active staged or halted releases with a 100% `completed` update | Finish/manage the rollout in Play Console, stage via `release_status=draft`, or pass `allow_replace_staged=true` (`--allow-replace-staged`) to replace it intentionally |
 
 ## Final Post-Rollout Checks
 
