@@ -1176,6 +1176,7 @@ private fun ChainSelectorBar(
                         ChainRole.INTERMEDIATE_CA -> "Intermediate"
                         ChainRole.ROOT_CA -> "Root CA"
                         ChainRole.SINGLE -> "Cert"
+                        ChainRole.OTHER -> "Non-CA"
                     }
                     FilterChip(
                         selected = index == selectedIndex,

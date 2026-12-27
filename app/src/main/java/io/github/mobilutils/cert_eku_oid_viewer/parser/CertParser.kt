@@ -180,7 +180,7 @@ object CertParser {
             chainIndex == 0 -> ChainRole.LEAF
             chainIndex == chainLength - 1 && (isSelfSigned || isSelfIssued) -> ChainRole.ROOT_CA
             isCa -> ChainRole.INTERMEDIATE_CA
-            else -> ChainRole.INTERMEDIATE_CA
+            else -> ChainRole.OTHER
         }
 
         // ── Extensions ────────────────────────────────────────────────
