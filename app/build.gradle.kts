@@ -2,7 +2,6 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
@@ -35,7 +34,11 @@ val hasReleaseSigning = releaseStoreFile != null &&
 
 android {
     namespace = "io.github.mobilutils.cert_eku_oid_viewer"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.mobilutils.cert_eku_oid_viewer"
@@ -88,10 +91,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
     }
@@ -100,6 +99,12 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,INDEX.TXT}"
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
