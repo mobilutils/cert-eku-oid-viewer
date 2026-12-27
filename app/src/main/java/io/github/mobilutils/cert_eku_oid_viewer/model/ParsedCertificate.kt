@@ -123,5 +123,7 @@ data class ParsedCertificate(
     val privateOidCount: Int
         get() = allExtensions.count { it.isPrivateEnterprise } +
             subjectAttributes.count { it.isPrivateEnterprise } +
-            subjectAlternativeNames.count { it.isPrivateEnterprise }
+            issuerAttributes.count { it.isPrivateEnterprise } +
+            subjectAlternativeNames.count { it.isPrivateEnterprise } +
+            issuerAlternativeNames.count { it.isPrivateEnterprise }
 }

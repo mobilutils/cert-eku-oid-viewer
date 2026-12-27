@@ -846,6 +846,17 @@ private fun CertificateDetailView(
         }
     }
 
+    val filteredIssuerAttrs = remember(parsed.issuerAttributes, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) parsed.issuerAttributes
+        else parsed.issuerAttributes.filter { attr ->
+            attr.oid.contains(trimmedQuery, ignoreCase = true) ||
+                attr.label.contains(trimmedQuery, ignoreCase = true) ||
+                (attr.shortName?.contains(trimmedQuery, ignoreCase = true) == true) ||
+                attr.value.contains(trimmedQuery, ignoreCase = true) ||
+                penSearchTag(attr.isPrivateEnterprise, attr.enterprisePen).contains(trimmedQuery, ignoreCase = true)
+        }
+    }
+
     val filteredSans = remember(parsed.subjectAlternativeNames, trimmedQuery) {
         if (trimmedQuery.isEmpty()) parsed.subjectAlternativeNames
         else parsed.subjectAlternativeNames.filter { san ->
@@ -883,6 +894,7 @@ private fun CertificateDetailView(
 
     val showIdentity = trimmedQuery.isEmpty() ||
         filteredSubjectAttrs.isNotEmpty() ||
+        filteredIssuerAttrs.isNotEmpty() ||
         filteredSans.isNotEmpty() ||
         filteredIans.isNotEmpty() ||
         matchSubjectDn ||
@@ -1055,6 +1067,7 @@ private fun CertificateDetailView(
                     IdentityContent(
                         parsed = parsed,
                         subjectAttributes = filteredSubjectAttrs,
+                        issuerAttributes = filteredIssuerAttrs,
                         sanEntries = filteredSans,
                         ianEntries = filteredIans,
                         showSubjectDn = matchSubjectDn,
@@ -1348,6 +1361,7 @@ private fun CertificateSummaryHeader(
 private fun IdentityContent(
     parsed: ParsedCertificate,
     subjectAttributes: List<RdnAttribute>,
+    issuerAttributes: List<RdnAttribute>,
     sanEntries: List<AlternativeNameEntry>,
     ianEntries: List<AlternativeNameEntry>,
     showSubjectDn: Boolean,
@@ -1378,6 +1392,13 @@ private fun IdentityContent(
                 value = parsed.issuer,
                 onCopy = { onCopy("Issuer DN", parsed.issuer) },
             )
+        }
+
+        if (issuerAttributes.isNotEmpty()) {
+            MicroLabel(text = "Issuer Attributes (RDNs)", topPadding = 8)
+            issuerAttributes.forEach { attr ->
+                RdnAttributeRow(attr = attr, onCopy = onCopy)
+            }
         }
 
         if (showSerialHex) {

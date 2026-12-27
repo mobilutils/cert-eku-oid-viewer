@@ -62,7 +62,7 @@
         <item quantity="one">%1$d Private OID</item>
         <item quantity="other">%1$d Private OIDs</item>
     </plurals>
-    <string name="section_identity">Identity &amp; Subject Attributes</string>
+    <string name="section_identity">Identity, Subject &amp; Issuer</string>
     <string name="section_validity">Validity &amp; Chain Status</string>
     <string name="section_cryptography">Cryptography</string>
     <string name="section_standard_extensions">Decoded Standard Extensions</string>

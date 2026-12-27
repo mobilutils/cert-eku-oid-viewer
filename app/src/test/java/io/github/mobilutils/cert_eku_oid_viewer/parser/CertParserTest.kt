@@ -379,6 +379,59 @@ class CertParserTest {
     }
 
     @Test
+    fun privateOidCountIncludesIssuerAttributesAndIssuerAlternativeNames() {
+        val kp = generateEcKeyPair()
+        val subjectDn = X500Name("CN=leaf.corp.example,O=Acme")
+        val issuerDn = X500NameBuilder(BCStyle.INSTANCE)
+            .addRDN(BCStyle.CN, "Corp Issuer CA")
+            .addRDN(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.8.1"), "ISSUER-TAG-1")
+            .build()
+
+        val ianOtherName = DERTaggedObject(
+            false,
+            GeneralName.otherName,
+            DERSequence(
+                ASN1EncodableVector().apply {
+                    add(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.8.2"))
+                    add(DERTaggedObject(true, 0, DERUTF8String("issuer-meta")))
+                },
+            ),
+        )
+        val ian = GeneralNames(GeneralName.getInstance(ianOtherName))
+
+        val cert = buildSignedCert(
+            subject = subjectDn,
+            issuer = issuerDn,
+            subjectKey = kp,
+            issuerKey = kp,
+            serial = BigInteger.valueOf(99L),
+            notBefore = now.minus(1, ChronoUnit.DAYS),
+            notAfter = now.plus(30, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.issuerAlternativeName, false, ian)
+            }.generate(),
+        )
+
+        val parsed = CertParser.parseCertificate(
+            cert = cert,
+            source = CertificateSource.KEYCHAIN,
+            alias = "issuer-pen-test",
+        )
+
+        val privateIssuerAttr = parsed.issuerAttributes.firstOrNull { it.oid == "1.3.6.1.4.1.99999.8.1" }
+        assertNotNull(privateIssuerAttr)
+        assertTrue(privateIssuerAttr!!.isPrivateEnterprise)
+        assertEquals("99999", privateIssuerAttr.enterprisePen)
+
+        val privateIan = parsed.issuerAlternativeNames.firstOrNull { it.oid == "1.3.6.1.4.1.99999.8.2" }
+        assertNotNull(privateIan)
+        assertTrue(privateIan!!.isPrivateEnterprise)
+        assertEquals("99999", privateIan.enterprisePen)
+
+        assertEquals(2, parsed.privateOidCount)
+    }
+
+    @Test
     fun asn1ToStringGuardsAgainstDeepNestingStackOverflow() {
         var nested: org.bouncycastle.asn1.ASN1Encodable = DERUTF8String("leaf")
         repeat(25) {
