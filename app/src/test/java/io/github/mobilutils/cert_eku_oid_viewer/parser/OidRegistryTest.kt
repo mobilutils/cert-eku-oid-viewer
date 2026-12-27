@@ -80,4 +80,11 @@ class OidRegistryTest {
         assertEquals("JBoss Group, LLC", jboss.vendorName)
         assertEquals("JBoss Group, LLC Enterprise OID (PEN #18016)", jboss.label)
     }
+
+    @Test
+    fun correctedAppleCertificateExtensionOidsHaveAccurateLabels() {
+        assertEquals("Apple Mac Developer (Code Signing)", OidRegistry.getLabel("1.2.840.113635.100.6.1.12"))
+        assertEquals("Apple Developer ID Application (Code Signing)", OidRegistry.getLabel("1.2.840.113635.100.6.1.13"))
+        assertEquals("Apple Pay Leaf Certificate Marker", OidRegistry.getLabel("1.2.840.113635.100.6.29"))
+    }
 }
