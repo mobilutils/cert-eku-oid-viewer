@@ -45,12 +45,20 @@ data class InstalledCaCatalog(
 )
 
 /**
+ * Data source abstraction for reading installed Trusted CA certificates from `AndroidCAStore`.
+ */
+interface TrustedCaRepository {
+    suspend fun loadCatalog(): InstalledCaCatalog
+    suspend fun loadFullCertificate(alias: String): ParsedCertificate?
+}
+
+/**
  * Reads installed CA certificates from Android's `AndroidCAStore` for the active user/work profile.
  *
  * Works offline on Android 9+ (API 28+) across unenrolled phones, COPE/BYOD Work Profiles, and
  * Fully Managed (COBO) devices.
  */
-class InstalledCaRepository {
+class InstalledCaRepository : TrustedCaRepository {
 
     companion object {
         private const val ANDROID_CA_STORE = "AndroidCAStore"
@@ -61,7 +69,7 @@ class InstalledCaRepository {
      * Load lightweight summaries of all User/MDM and System CAs in the active profile.
      * Prioritizes `user:*` entries and isolates per-alias read errors for OEM ROM resilience.
      */
-    suspend fun loadCatalog(): InstalledCaCatalog = withContext(Dispatchers.IO) {
+    override suspend fun loadCatalog(): InstalledCaCatalog = withContext(Dispatchers.IO) {
         val keyStore = KeyStore.getInstance(ANDROID_CA_STORE).apply { load(null, null) }
         val aliases = keyStore.aliases().toList()
         val now = Instant.now()
@@ -85,7 +93,7 @@ class InstalledCaRepository {
     /**
      * Load and fully parse a single CA certificate by its `AndroidCAStore` alias.
      */
-    suspend fun loadFullCertificate(alias: String): ParsedCertificate? = withContext(Dispatchers.IO) {
+    override suspend fun loadFullCertificate(alias: String): ParsedCertificate? = withContext(Dispatchers.IO) {
         val keyStore = KeyStore.getInstance(ANDROID_CA_STORE).apply { load(null, null) }
         val cert = keyStore.getCertificate(alias) as? X509Certificate ?: return@withContext null
         val source = if (alias.startsWith(USER_ALIAS_PREFIX)) {
