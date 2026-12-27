@@ -19,6 +19,7 @@ enum class ChainRole {
     LEAF,
     INTERMEDIATE_CA,
     ROOT_CA,
+    OTHER,
 }
 
 /**

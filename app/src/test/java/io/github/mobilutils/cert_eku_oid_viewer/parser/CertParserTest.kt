@@ -379,6 +379,63 @@ class CertParserTest {
     }
 
     @Test
+    fun chainRoleMarksNonCaCertificateAtIntermediateIndexAsOther() {
+        val rootKp = generateEcKeyPair()
+        val nonCaKp = generateEcKeyPair()
+        val leafKp = generateEcKeyPair()
+
+        val rootDn = X500Name("CN=Corp Root CA,O=Acme")
+        val nonCaDn = X500Name("CN=Not A CA,O=Acme")
+        val leafDn = X500Name("CN=leaf.corp.example,O=Acme")
+
+        val rootCert = buildSignedCert(
+            subject = rootDn,
+            issuer = rootDn,
+            subjectKey = rootKp,
+            issuerKey = rootKp,
+            serial = BigInteger.ONE,
+            notBefore = now.minus(30, ChronoUnit.DAYS),
+            notAfter = now.plus(365, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+            }.generate(),
+        )
+        val nonCaCert = buildSignedCert(
+            subject = nonCaDn,
+            issuer = rootDn,
+            subjectKey = nonCaKp,
+            issuerKey = rootKp,
+            serial = BigInteger.TWO,
+            notBefore = now.minus(30, ChronoUnit.DAYS),
+            notAfter = now.plus(365, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+            }.generate(),
+        )
+        val leafCert = buildSignedCert(
+            subject = leafDn,
+            issuer = nonCaDn,
+            subjectKey = leafKp,
+            issuerKey = nonCaKp,
+            serial = BigInteger.valueOf(3L),
+            notBefore = now.minus(30, ChronoUnit.DAYS),
+            notAfter = now.plus(365, ChronoUnit.DAYS),
+            extensions = ExtensionsGenerator().apply {
+                addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+            }.generate(),
+        )
+
+        val parsed = CertParser.parseCertificateChain(
+            chain = listOf(leafCert, nonCaCert, rootCert),
+            now = now,
+        )
+
+        assertEquals(ChainRole.LEAF, parsed[0].chainRole)
+        assertEquals(ChainRole.OTHER, parsed[1].chainRole)
+        assertEquals(ChainRole.ROOT_CA, parsed[2].chainRole)
+    }
+
+    @Test
     fun privateOidCountIncludesIssuerAttributesAndIssuerAlternativeNames() {
         val kp = generateEcKeyPair()
         val subjectDn = X500Name("CN=leaf.corp.example,O=Acme")
