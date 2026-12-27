@@ -350,14 +350,33 @@ class CertParserTest {
 
     @Test
     fun evaluatesValidityEdgeCasesAccurately() {
-        // Expired just 2 hours ago -> MUST be EXPIRED (not "Expires today" / 0)
+        // Expired just 2 hours ago -> MUST be EXPIRED with 0 full days (not forced to 1)
         val (expiredStatus, expiredDays, _) = CertParser.evaluateValidity(
             notBefore = now.minus(30, ChronoUnit.DAYS),
             notAfter = now.minus(2, ChronoUnit.HOURS),
             now = now,
         )
         assertEquals(ValidityStatus.EXPIRED, expiredStatus)
-        assertTrue(expiredDays < 0)
+        assertEquals(0L, expiredDays)
+
+        // Expired 2 days ago -> -2
+        val (expiredTwoDaysStatus, expiredTwoDays, _) = CertParser.evaluateValidity(
+            notBefore = now.minus(30, ChronoUnit.DAYS),
+            notAfter = now.minus(2, ChronoUnit.DAYS),
+            now = now,
+        )
+        assertEquals(ValidityStatus.EXPIRED, expiredTwoDaysStatus)
+        assertEquals(-2L, expiredTwoDays)
+
+        // Inverted window (notBefore > notAfter) -> INVALID_WINDOW
+        val (invalidStatus, invalidDaysExpiry, invalidDaysValid) = CertParser.evaluateValidity(
+            notBefore = now.plus(10, ChronoUnit.DAYS),
+            notAfter = now.plus(5, ChronoUnit.DAYS),
+            now = now,
+        )
+        assertEquals(ValidityStatus.INVALID_WINDOW, invalidStatus)
+        assertEquals(0L, invalidDaysExpiry)
+        assertEquals(0L, invalidDaysValid)
 
         // Not yet valid (starts in 5 days)
         val (futureStatus, _, daysUntilValid) = CertParser.evaluateValidity(

@@ -251,9 +251,13 @@ object CertParser {
         notAfter: Instant,
         now: Instant,
     ): Triple<ValidityStatus, Long, Long> {
+        if (notBefore.isAfter(notAfter)) {
+            return Triple(ValidityStatus.INVALID_WINDOW, 0L, 0L)
+        }
+
         if (now.isAfter(notAfter)) {
             val expiredHours = Duration.between(notAfter, now).toHours()
-            val daysExpired = (expiredHours / 24L).coerceAtLeast(1L)
+            val daysExpired = expiredHours / 24L
             return Triple(ValidityStatus.EXPIRED, -daysExpired, 0L)
         }
 
